@@ -53,7 +53,7 @@ known-first-party = ["pro_wes", "tests"]
 convention = "google"
 
 [tool.mypy]
-files = ["pro_wes", "tests"]
+files = ["pro_wes", "scripts", "tests"]
 python_version = "3.13"
 # Complete type hints: all functions annotated, generic types parametrized
 # (instead of ruff's `ANN` rules, which report missing hints only, without
@@ -76,12 +76,14 @@ ignore_missing_imports = true
 testpaths = ["tests"]
 
 [tool.coverage.run]
-source = ["pro_wes"]
+source = ["pro_wes", "scripts"]
 
-# All code is covered by the unit tests (#81); `coverage report` fails
-# below 100%
+# All code (the app and `scripts/`) is covered by the unit tests (#81);
+# `coverage report` fails below 100%
 [tool.coverage.report]
 show_missing = true
+# The scripts' entry points (`main()` is tested directly)
+exclude_also = ['if __name__ == "__main__":']
 fail_under = 100
 
 [project]
