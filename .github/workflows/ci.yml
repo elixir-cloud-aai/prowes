@@ -1,8 +1,8 @@
 # Everything that must pass on pull requests and pushes to `dev`: the pull
 # request title, lint and build, the docs, test, the Helm chart (lint, tests
 # and an installation on kind), run the app with Docker Compose (against a
-# fake WES and against Sapporo), scan the Docker image for known
-# vulnerabilities, and, on pushes, push the Docker image by digest (with SBOM
+# fake WES and against Sapporo), the readiness of a release in preparation,
+# scan the Docker image for known vulnerabilities, and, on pushes, push the Docker image by digest (with SBOM
 # and provenance attestations), scan exactly that digest, then attest, sign
 # (Sigstore) and tag it (as in proTES). Forks, which have none of the
 # secrets, run the same checks without these side effects and without
@@ -14,7 +14,9 @@
 # reports; skip jobs with `if:` instead (and allow the skip in the gate).
 # Runs also when a pull request is edited, so that the title check follows
 # the title; all jobs run then, as a run that skipped the tests would report
-# "CI passed" for the commit
+# "CI passed" for the commit. Releases are published by `release.yml`, which
+# requires a successful run of this workflow for the push of the release
+# commit
 name: CI
 
 on:
@@ -444,6 +446,69 @@ jobs:
           kubectl logs -n conquest --all-containers --prefix \
             -l conquest.io/managed=conquest --tail=200 || true
 
+  # The release workflow's checks of pins and curated notes, before the
+  # immutable tag exists: for the version in `CITATION.cff` (set before a
+  # release, see "Versioning and releases" in `docs/development.md`) while
+  # it has no tag, or its tag is on this commit. On pull requests and in
+  # forks, findings are warnings (so that they don't fail the gate). On
+  # pushes to the upstream repository, findings fail the run, which the
+  # release workflow requires to pass for the release commit; they also hold
+  # back the `dev` image (`publish` needs this job) until they are fixed
+  readiness:
+    name: Release readiness
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The scripts use the standard library only
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      # In forks, findings are warnings too: forks often lack the upstream
+      # repository's later tags, so released versions would look unreleased
+      - name: Check pins and release notes
+        env:
+          EVENT: ${{ github.event_name }}
+          SHA: ${{ github.sha }}
+          UPSTREAM: ${{ github.repository_owner == 'elixir-cloud-aai' }}
+        run: |
+          version="$(sed -En "s/^version:[[:space:]]*[\"']?([0-9A-Za-z.+-]+)[\"']?[[:space:]]*(#.*)?$/\1/p" CITATION.cff)"
+          if [[ -z "${version}" ]]; then
+              echo "No version in CITATION.cff: no release in preparation"
+              exit 0
+          fi
+          # The commit of the (annotated) tag, if any: later commits are
+          # skipped, but not the tagged commit itself (e.g., if it was
+          # tagged before this job ran)
+          tagged="$(git ls-remote origin "refs/tags/v${version}^{}" | cut -f1)"
+          if [[ -n "${tagged}" && "${tagged}" != "${SHA}" ]]; then
+              echo "v${version} is tagged: no release in preparation"
+              exit 0
+          fi
+          level=error
+          if [[ "${EVENT}" == "pull_request" || "${UPSTREAM}" != "true" ]]; then
+              level=warning
+          fi
+          status=0
+          python scripts/check_release_pins.py 2> pins.txt || status=1
+          sed "s/^::error::/::${level}::/" pins.txt
+          notes="docs/releases/${version}.md"
+          if [[ -f "${notes}" ]]; then
+              if grep -n "TODO" "${notes}"; then
+                  echo "::${level}::${notes} contains TODO: finish the release notes before tagging v${version}"
+                  status=1
+              fi
+              python scripts/release_notes.py check "${notes}" 2> notes.txt || status=1
+              sed "s/^::error /::${level} /" notes.txt
+          fi
+          if [[ "${level}" == "error" ]]; then
+              exit "${status}"
+          fi
+
   # On pushes that publish (`PUBLISH`), builds the image once and pushes it
   # by digest only (untagged, with SBOM and provenance attestations,
   # `mode=max`), for `scan` to scan and `publish` to sign and tag (as in
@@ -597,7 +662,7 @@ jobs:
   # attestation, also pushed to the registry), signs it with Sigstore keyless
   # signing (`cosign`, via the workflow's OIDC token) and only then tags
   # exactly that digest, so that the published image is the scanned one; see
-  # "Verifying images" in `docs/operations.md`. Waits for every check,
+  # "Verifying images and charts" in `docs/operations.md`. Waits for every check,
   # `integration` included: a commit that fails any of them is never signed
   # or tagged
   publish:
@@ -606,7 +671,7 @@ jobs:
     timeout-minutes: 30
     # The same expression as `PUBLISH` (`tests/test_workflows.py`)
     if: ${{ github.event_name == 'push' && (github.repository_owner == 'elixir-cloud-aai' || vars.DOCKERHUB_ORG != '') }}
-    needs: [lint, docs, test, chart, chart-install, smoke, integration, push, scan]
+    needs: [lint, docs, test, chart, chart-install, smoke, integration, readiness, push, scan]
     # Docker Hub secrets; the environment only allows branch `dev`
     environment: dev-images
     permissions:
@@ -667,9 +732,9 @@ jobs:
       - name: Sign image
         if: steps.head.outputs.current == 'true'
         run: cosign sign --yes "${IMAGE_NAME}@${DIGEST}"
-      # Tags `dev` and `sha-<commit>` (never `latest`, which is for releases,
-      # #116) point to the scanned and signed digest: a single source is
-      # copied as is
+      # Tags `dev` and `sha-<commit>` (never `latest`, which is for
+      # releases, `release.yml`) point to the scanned and signed digest: a
+      # single source is copied as is
       - name: Tag image
         if: steps.head.outputs.current == 'true'
         env:
@@ -695,7 +760,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: always()
-    needs: [title, lint, docs, test, chart, chart-install, smoke, integration, push, scan, publish]
+    needs: [title, lint, docs, test, chart, chart-install, smoke, integration, readiness, push, scan, publish]
     permissions: {}
     steps:
       - name: Check results of all jobs

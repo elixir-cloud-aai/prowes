@@ -2,9 +2,11 @@
 
 They check what actionlint can't: the names of the workflows and jobs, that
 the gate (`CI passed`, the only required check) needs every other job and
-allows only the intended skips, and that the image jobs push, scan and
-publish the image as described in `docs/operations.md` ("Verifying images"),
-with the Docker Hub secrets in those jobs only.
+allows only the intended skips, and that the image jobs of `ci.yml` push,
+scan and publish the image as described in `docs/operations.md` ("Verifying
+images and charts"), with the Docker Hub secrets in those jobs only. The release
+workflows (`release.yml`, `scan.yml`) are tested in
+`tests/test_release_workflows.py`.
 """
 
 from functools import partial
@@ -70,14 +72,18 @@ def _expression(value: str) -> str:
 
 
 def test_workflow_files() -> None:
-    """The only workflow is `ci.yml` (`CI`), until the release workflows."""
+    """The workflows are `ci.yml`, `release.yml` and `scan.yml`."""
     names = {path.name: _load(path)["name"] for path in WORKFLOWS.iterdir()}
-    assert names == {"ci.yml": "CI"}
+    assert names == {"ci.yml": "CI", "release.yml": "Release", "scan.yml": "Scan"}
 
 
 def test_job_names_unique() -> None:
-    """Job names, which name the checks, are unique."""
-    names = [job["name"] for job in _jobs().values()]
+    """Job names, which name the checks, are unique across all workflows."""
+    names = [
+        job["name"]
+        for path in sorted(WORKFLOWS.glob("*.yml"))
+        for job in _load(path)["jobs"].values()
+    ]
     assert len(names) == len(set(names))
 
 
