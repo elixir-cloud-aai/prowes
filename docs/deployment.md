@@ -79,6 +79,21 @@ Then install the chart, and follow the notes it prints:
 helm install prowes deployment -n prowes -f my-values.yaml
 ```
 
+This installs the chart of your checkout, which deploys the `dev` image (see
+[Image](#image)). Each release (from the first one on) has its chart
+attached to its [GitHub
+release](https://github.com/elixir-cloud-aai/prowes/releases)
+(`prowes-X.Y.Z.tgz`, with the library chart included), which deploys the
+image of that release; download it, [verify
+it](operations.md#verifying-images-and-charts) and install it in place of
+`deployment`:
+
+```bash
+gh release download vX.Y.Z --repo elixir-cloud-aai/prowes \
+    --pattern 'prowes-X.Y.Z.tgz*'
+helm install prowes prowes-X.Y.Z.tgz -n prowes -f my-values.yaml
+```
+
 Upgrade with `helm upgrade prowes deployment -n prowes -f my-values.yaml`,
 after `helm dependency build deployment` if the library chart's version
 changed; uninstall with `helm uninstall prowes -n prowes` (see
@@ -232,7 +247,8 @@ lists it; with registry entries, the app doesn't start without it.
 The app and the worker run the image `prowes.image` (default:
 `elixircloud/prowes`) with the tag `prowes.tag`, by default the chart's
 `appVersion`: `dev` for the chart in the repository, the image of the
-latest commit on `dev`. Set `prowes.tag` to a released version, or include
+latest commit on `dev`, and the release version (`X.Y.Z`) for the chart of
+a release. Set `prowes.tag` to a released version, or include
 a tag or digest in `prowes.image` (e.g., `elixircloud/prowes@sha256:...`),
 for a deployment that changes only when you upgrade it. With the default
 `imagePullPolicy: Always`, pods pull the tag again whenever they start.

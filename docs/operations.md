@@ -134,32 +134,53 @@ that `uv.lock` locks), pinned by digest:
 - **Labels**: OCI annotations (`org.opencontainers.image.*`); CI adds the
   version, the commit and the creation date.
 
-## Verifying images
+## Verifying images and charts
 
-CI (job `push` of
-[`.github/workflows/ci.yml`](https://github.com/elixir-cloud-aai/prowes/blob/dev/.github/workflows/ci.yml))
-builds an image of each commit on `dev` and pushes it to Docker Hub
-(`elixircloud/prowes`) by digest, with an SBOM and the build provenance
-attached as attestations. The image is scanned for known vulnerabilities
-with [Trivy](https://trivy.dev/) (job `scan`; the images of pull requests
-are built and scanned too, but not pushed), and only once the scan and all
-other checks have passed (job `publish`) does it get a [GitHub artifact
+Images on Docker Hub (`elixircloud/prowes`) are built by this repository's
+workflows on GitHub Actions and pushed by digest, with an SBOM and the build
+provenance attached as attestations. Each image is scanned for known
+vulnerabilities with [Trivy](https://trivy.dev/) in a job of its own, and
+only once the scan has passed does it get a [GitHub artifact
 attestation](https://docs.github.com/en/actions/concepts/security/artifact-attestations)
 of its provenance and a keyless [Sigstore](https://www.sigstore.dev/)
-signature, and then the tags `dev` and `sha-<commit>` (the full commit
-hash). Only a commit that is still the head of `dev` when `publish` runs is
-signed, attested and tagged: the digests of commits that a newer push
-overtook stay on Docker Hub untagged and unsigned, so not every commit has a
-`sha-<commit>` tag. CI never tags `latest`: release images (`X.Y.Z` and
-`latest`) will be published by a release workflow
-([#116](https://github.com/elixir-cloud-aai/prowes/issues/116)). Images
-published before (`latest` and tags by date, `YYYYMMDD`) are neither
-scanned, signed nor attested.
+signature, and then its tags:
 
-To check that an image was built by CI for this repository's branch `dev`,
-run (with the [GitHub CLI](https://cli.github.com/) or
+- **Releases** (`X.Y.Z`, and `latest` for the highest stable release): the
+  release workflow
+  ([`.github/workflows/release.yml`](https://github.com/elixir-cloud-aai/prowes/blob/dev/.github/workflows/release.yml)),
+  for a signed version tag `vX.Y.Z`, after approval in the environment
+  `release` (see [Versioning and
+  releases](development.md#versioning-and-releases)).
+- **Commits on `dev`** (`dev` and `sha-<commit>`, the full commit hash): CI
+  (jobs `push`, `scan` and `publish` of
+  [`.github/workflows/ci.yml`](https://github.com/elixir-cloud-aai/prowes/blob/dev/.github/workflows/ci.yml)),
+  once the scan and all other checks have passed (the images of pull
+  requests are built and scanned too, but not pushed). Only a commit that is
+  still the head of `dev` when `publish` runs is signed, attested and
+  tagged: the digests of commits that a newer push overtook stay on Docker
+  Hub untagged and unsigned, so not every commit has a `sha-<commit>` tag.
+
+Images published before (`latest` until the first release, and tags by
+date, `YYYYMMDD`) are neither scanned, signed nor attested.
+
+To check that an image was built by the release workflow for release
+`X.Y.Z` (replace `X.Y.Z` with the version), run (with the [GitHub
+CLI](https://cli.github.com/) or
 [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) 3 or
 later, which reads the signatures in the Sigstore bundle format):
+
+```bash
+gh attestation verify oci://docker.io/elixircloud/prowes:X.Y.Z \
+    --repo elixir-cloud-aai/prowes \
+    --signer-workflow elixir-cloud-aai/prowes/.github/workflows/release.yml \
+    --source-ref refs/tags/vX.Y.Z
+cosign verify docker.io/elixircloud/prowes:X.Y.Z \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+    --certificate-identity https://github.com/elixir-cloud-aai/prowes/.github/workflows/release.yml@refs/tags/vX.Y.Z
+```
+
+To check that an image was built by CI for this repository's branch `dev`,
+run:
 
 ```bash
 gh attestation verify oci://docker.io/elixircloud/prowes:dev \
@@ -173,8 +194,8 @@ cosign verify docker.io/elixircloud/prowes:dev \
 
 Replace the tag `dev` with `sha-<commit>` to check the image of a given
 commit. `--source-ref` and the ref in `--certificate-identity` check that
-the workflow ran for branch `dev`, not for another branch. To show an
-image's SBOM or provenance, run:
+the workflow ran for the release tag or for branch `dev`, not for another
+branch. To show an image's SBOM or provenance, run:
 
 ```bash
 docker buildx imagetools inspect docker.io/elixircloud/prowes:dev \
@@ -183,10 +204,36 @@ docker buildx imagetools inspect docker.io/elixircloud/prowes:dev \
     --format '{{ json .Provenance }}'
 ```
 
+The Helm chart attached to a release (`prowes-X.Y.Z.tgz`; for
+pre-releases, e.g., `prowes-X.Y.Z-rc1.tgz`) has a GitHub artifact
+attestation of its provenance and a Sigstore bundle with its signature
+(`prowes-X.Y.Z.tgz.sigstore.json`, attached too):
+
+```bash
+gh release download vX.Y.Z --repo elixir-cloud-aai/prowes \
+    --pattern 'prowes-X.Y.Z.tgz*'
+gh attestation verify prowes-X.Y.Z.tgz \
+    --repo elixir-cloud-aai/prowes \
+    --signer-workflow elixir-cloud-aai/prowes/.github/workflows/release.yml \
+    --source-ref refs/tags/vX.Y.Z
+cosign verify-blob prowes-X.Y.Z.tgz \
+    --bundle prowes-X.Y.Z.tgz.sigstore.json \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+    --certificate-identity https://github.com/elixir-cloud-aai/prowes/.github/workflows/release.yml@refs/tags/vX.Y.Z
+```
+
 The scans fail on critical and high vulnerabilities that have a fix, whose
-findings are listed in the repository's code scanning alerts. Accepted
-findings are listed, each with a reason and an expiry date, in
+findings are listed in the repository's code scanning alerts; the release
+workflow scans the release image again before it is published, and a weekly
+workflow (`scan.yml`) scans `latest` from the first stable release on (and
+keeps a full report, findings without a fix included, as a workflow artifact
+of each run). Accepted findings are listed, each with a reason and an expiry
+date, in
 [`.trivyignore.yaml`](https://github.com/elixir-cloud-aai/prowes/blob/dev/.trivyignore.yaml).
+
+Images published to another Docker Hub organization (forks that set
+`DOCKERHUB_ORG`) are verified the same way, with that organization and the
+fork's repository in place of `elixircloud` and `elixir-cloud-aai/prowes`.
 
 ## Secrets
 
