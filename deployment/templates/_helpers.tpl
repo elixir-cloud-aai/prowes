@@ -160,8 +160,34 @@ port 8080.
 {{- end -}}
 
 {{/*
+Environment variables with credentials of proWES for WES instances: the
+client secret (`PROWES_CLIENT_SECRET`) and the variables that the `basic` of
+backend entries in `config.custom.wes.backends` name, which `prowes.extraEnv`
+may set from Secrets only (`valueFrom`), never from values.
+*/}}
+{{- define "prowes.credentialEnv" -}}
+{{- $names := list "PROWES_CLIENT_SECRET" -}}
+{{- $backends := dig "custom" "wes" "backends" list (.Values.config | default dict) -}}
+{{- if kindIs "slice" $backends -}}
+{{- range $entry := $backends -}}
+{{- $basic := and (kindIs "map" $entry) (get $entry "basic") -}}
+{{- if kindIs "map" $basic -}}
+{{- range $key := list "username_env" "password_env" -}}
+{{- $name := get $basic $key -}}
+{{- if and (kindIs "string" $name) $name -}}
+{{- $names = append $names $name -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $names | uniq | toJson -}}
+{{- end -}}
+
+{{/*
 Fails unless `prowes.extraEnv` is a list of environment variables (each with
-a `name`, set once) that the chart does not set itself; renders nothing.
+a `name`, set once) that the chart does not set itself, with credentials of
+WES instances (`prowes.credentialEnv`) from Secrets only; renders nothing.
 */}}
 {{- define "prowes.checkExtraEnv" -}}
 {{- $env := dig "extraEnv" nil (.Values.prowes | default dict) -}}
@@ -170,6 +196,7 @@ a `name`, set once) that the chart does not set itself; renders nothing.
 {{- fail "prowes.extraEnv must be a list of environment variables (name and value or valueFrom)" -}}
 {{- end -}}
 {{- $reserved := include "prowes.reservedEnv" . | fromJsonArray -}}
+{{- $credentials := include "prowes.credentialEnv" . | fromJsonArray -}}
 {{- $names := list -}}
 {{- range $var := $env -}}
 {{- $name := and (kindIs "map" $var) (get $var "name") -}}
@@ -181,6 +208,9 @@ a `name`, set once) that the chart does not set itself; renders nothing.
 {{- end -}}
 {{- if has $name $names -}}
 {{- fail (printf "prowes.extraEnv sets %s more than once" $name) -}}
+{{- end -}}
+{{- if and (has $name $credentials) (or (hasKey $var "value") (not (get $var "valueFrom"))) -}}
+{{- fail (printf "prowes.extraEnv must set %s, a credential of WES instances, from a Secret (valueFrom.secretKeyRef), not from a value" $name) -}}
 {{- end -}}
 {{- $names = append $names $name -}}
 {{- end -}}

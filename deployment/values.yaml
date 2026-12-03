@@ -107,7 +107,10 @@ prowes:
   # (`valueFrom.secretKeyRef`), which must not be in `config`, such as the
   # client of proWES at its identity provider (`PROWES_CLIENT_ID`,
   # `PROWES_CLIENT_SECRET`) and HTTP Basic credentials of WES instances
-  # (see docs/deployment.md, WES instances). Rendering
+  # (see docs/deployment.md, WES instances); rendering fails if the client
+  # secret or the variables that `basic` of entries in
+  # `config.custom.wes.backends` names are set from values instead of
+  # Secrets (`valueFrom`). Rendering
   # fails for the variables that the chart sets (`FOCA_CONFIG_OVERLAY`,
   # `GUNICORN_CMD_ARGS`, `MONGO_USERNAME`, `MONGO_PASSWORD`,
   # `CELERY_BROKER_URL`, `CELERY_RESULT_BACKEND`), for `MONGO_DBNAME`,

@@ -475,6 +475,58 @@ def test_extra_env_reserved(name: str) -> None:
     assert f"prowes.extraEnv must not set {name}" in error
 
 
+@pytest.mark.parametrize(
+    ("name", "config"),
+    [
+        ("PROWES_CLIENT_SECRET", {}),
+        (
+            "WES_PASSWORD",
+            {
+                "custom": {
+                    "wes": {
+                        "backends": [
+                            {
+                                "type": "ga4gh-wes",
+                                "url": "https://wes.example.org",
+                                "auth": "basic",
+                                "basic": {
+                                    "username_env": "WES_USER",
+                                    "password_env": "WES_PASSWORD",
+                                },
+                            }
+                        ]
+                    }
+                }
+            },
+        ),
+    ],
+    ids=["client secret", "basic"],
+)
+def test_extra_env_credentials_from_secrets(name: str, config: dict[str, Any]) -> None:
+    """Credentials of WES instances come from Secrets, never from values (#182).
+
+    Args:
+        name: Name of a variable with credentials.
+        config: App config of the release.
+    """
+    literal = [{"name": name, "value": "x"}]
+    error = _render_error(
+        "--set-json",
+        f"prowes.extraEnv={json.dumps(literal)}",
+        "--set-json",
+        f"config={json.dumps(config)}",
+    )
+    assert f"prowes.extraEnv must set {name}, a credential of WES instances" in error
+    secret = [{"name": name, "valueFrom": EXTRA_ENV["valueFrom"]}]
+    docs = _render(
+        "--set-json",
+        f"prowes.extraEnv={json.dumps(secret)}",
+        "--set-json",
+        f"config={json.dumps(config)}",
+    )
+    assert _env(_container(docs, APP))[name]["valueFrom"] == EXTRA_ENV["valueFrom"]
+
+
 def test_extra_env_duplicate() -> None:
     """`prowes.extraEnv` must not set a variable twice."""
     env = [{"name": "X", "value": "1"}, {"name": "X", "value": "2"}]
