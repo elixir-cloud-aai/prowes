@@ -210,7 +210,7 @@ how to run them locally:
 | `chart` | Chart | `helm dependency build deployment`, `(cd deployment && sha256sum -c charts.sha256)`, `helm lint deployment --strict -f deployment/ci/test-values.yaml` (also with `-f deployment/ci/optional-values.yaml` and with MongoDB auth off; see the job), `uv run pytest tests/test_chart.py` |
 | `chart-install` | Chart install | `tests/chart/install.sh` on a kind cluster `chart-testing` (see [Testing the chart](deployment.md#testing-the-chart)) |
 | `smoke` | Smoke test | `tests/smoke/check.sh` (see [Smoke test](#smoke-test)) |
-| `integration` | Integration | `tests/integration/check.sh` (see [Integration test](#integration-test)) |
+| `integration` | Integration (Sapporo), Integration (WESkit) | `tests/integration/check.sh`, `tests/integration/weskit/check.sh` (see [Integration test](#integration-test)) |
 | `push` | Push image | Pushes to `dev` only (and fork dry runs, see below): builds the image and pushes it by digest |
 | `scan` | Scan image | Where nothing is pushed (pull requests, forks): `docker build -t prowes:scan .`, then [Trivy](https://trivy.dev/) on `prowes:scan` with `.trivyignore.yaml`; otherwise the pushed digest |
 | `publish` | Publish image | Pushes to `dev` only (and fork dry runs), after all other checks passed: attests, signs and tags the scanned digest (`dev`, `sha-<commit>`) |
@@ -272,9 +272,11 @@ and no run leaves the Compose network.
 
 ## Integration test
 
-The integration test
+The integration tests run proWES as the smoke test does, but against real
+WES implementations, one per test (and per entry of the CI job): Sapporo
+and [WESkit](#weskit). The test against Sapporo
 ([`tests/integration/`](https://github.com/elixir-cloud-aai/prowes/tree/dev/tests/integration))
-runs proWES as the smoke test does, but against
+runs proWES against
 [Sapporo](https://github.com/sapporo-wes/sapporo-service), a real WES
 implementation (the image of `tests/integration/compose.yaml`, pinned by
 digest and updated by Dependabot), instead of the fake WES, which
@@ -335,6 +337,67 @@ Where Sapporo 2.4.2 differs from WES 1.1.0, the test accommodates it:
   which can't choose the engine: its entry has the label `wes.version:
   "1.1"` (`tests/integration/config.yaml`).
 
+### WESkit
+
+The integration test against
+[WESkit](https://gitlab.com/one-touch-pipeline/weskit/api)
+([`tests/integration/weskit/`](https://github.com/elixir-cloud-aai/prowes/tree/dev/tests/integration/weskit),
+job Integration (WESkit)) runs the same way, with a Compose override,
+config overlay and script of its own; the scripts share their functions
+(`tests/integration/lib.sh`). It creates runs of the Snakemake workflows
+of `tests/integration/weskit/workflows/`: one that completes (its run log,
+its output file at WESkit and the run list), one that fails
+(`EXECUTOR_ERROR`), and one that WESkit can't cancel (see below). Run it
+from the repository root:
+
+```bash
+export COMPOSE_FILE=docker-compose.yaml:tests/smoke/compose.yaml:tests/integration/weskit/compose.yaml
+export COMPOSE_PROJECT_NAME=prowes-integration-weskit
+docker compose up -d --build --wait --wait-timeout 600
+tests/integration/weskit/check.sh
+docker compose down --volumes
+```
+
+WESkit publishes no images of its releases (its registry has images of
+2023 and older), so Compose builds WESkit 1.0.0 from the commit of its tag
+`v1.0.0` (`a95ec25`), on WESkit's base image, pinned by digest, which holds
+its Conda environment with Snakemake 9.16.3; WESkit's own CI builds its
+image the same way. Dependabot updates neither: to move to another WESkit
+release, set the commit of its tag in the `build` context of
+`tests/integration/weskit/compose.yaml`, and the digest of the base image
+that WESkit's CI uses for it
+(`registry.gitlab.com/one-touch-pipeline/weskit/api/base`, tag `master`).
+The first build pulls the base image (about 1 GB). WESkit's REST API
+(uWSGI) and its Celery worker use proWES's MongoDB (database `WES`) and a
+Redis of their own; the worker runs Snakemake in its own container
+(`executor: local`), so no container is started through the Docker socket.
+WESkit's configuration (`tests/integration/weskit/weskit.yaml`) follows
+the example of WESkit's Compose deployment, without login.
+
+Where WESkit 1.0.0 differs from WES 1.1.0, the test accommodates it:
+
+- It cancels no runs: `POST /runs/{run_id}/cancel` fails with `500`
+  (`NotImplementedError` in WESkit's `Manager.cancel()`). The test checks
+  that proWES passes the error on (`500`, "The remote WES service answered
+  with an error.") and that the run goes on, at WESkit and in proWES, until
+  it completes.
+- It takes only relative workflow URLs (of its directory of installed
+  workflows, `WESKIT_WORKFLOWS`, or of attachments) and `trs://` URIs;
+  `https://` URLs are refused. The test's workflows are installed in that
+  directory, and the runs name them relative to it (e.g.,
+  `hello/Snakefile`).
+- It runs Snakemake and Nextflow workflows (`SMK`, `NFL`) only, and takes
+  the version of the engine as the version of the workflow type (`SMK`,
+  `9.16.3`), which proWES must accept too: the config overlay adds it to
+  proWES's `workflow_type_versions`.
+- Its run logs list the outputs as `{"filesystem": [<paths>]}`, not as an
+  object of output names, and `stdout` and `stderr` as paths in the run
+  directory, not as URLs; the test checks the output file in WESkit's run
+  log.
+- Its service info reports the WES version that its configuration sets
+  (`static_service_info`): `1.1.0` here, so proWES routes runs to it as a
+  WES 1.1 instance without the label `wes.version`.
+
 ### WES implementations not covered
 
 These WES implementations were checked for the integration test but can't
@@ -377,14 +440,16 @@ Dependabot
 opens pull requests labelled `type: dependencies` once a month, to `dev`,
 grouped per ecosystem: Python dependencies (`pyproject.toml` and `uv.lock`),
 GitHub Actions, the images of the `Dockerfile`, the service images of Docker
-Compose (MongoDB, RabbitMQ, Flower, and Sapporo of the integration test)
-and the pre-commit hook revisions. Some updates are made by hand instead:
+Compose (MongoDB, RabbitMQ, Flower, and Sapporo and WESkit's Redis of the
+integration tests) and the pre-commit hook revisions. Some updates are made by hand instead:
 
 - FOCA, in `pyproject.toml` and `uv.lock` together with the FOCA base image
   (the image build fails unless the base image has the locked FOCA); run
   `uv lock` after changing `pyproject.toml`.
 - connexion 3, which needs a FOCA upgrade.
 - MongoDB minor and major versions (patches still come).
+- WESkit of the integration test, built from the commit of a release and
+  its base image's digest (see [WESkit](#weskit)).
 - uv's pin in `.readthedocs.yaml`, which must be the version that `uv.lock`
   locks (`tests/test_readthedocs.py` fails otherwise).
 

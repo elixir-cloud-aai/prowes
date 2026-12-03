@@ -359,35 +359,53 @@ jobs:
         if: failure() || cancelled()
         run: docker compose logs
 
-  # Runs the app as in `smoke`, against Sapporo, a real WES implementation,
-  # instead of the fake WES (`tests/integration/`): runs of CWL workflows
-  # that complete, fail and are canceled, from proWES's API to Sapporo and
-  # back. Sapporo (pinned by digest) runs the workflow engine (cwltool) in
-  # containers through the Docker socket of the runner; its image and the
-  # engine's come from third parties' registries. Needed by the gate, and so
-  # not skipped for edits of a pull request, like the other jobs
+  # Runs the app as in `smoke`, against real WES implementations instead of
+  # the fake WES (`tests/integration/`), one per matrix entry: runs that
+  # complete, fail and are canceled, from proWES's API to the WES
+  # implementation and back. Sapporo (pinned by digest) runs the workflow
+  # engine (cwltool) in containers through the Docker socket of the runner;
+  # WESkit's image is built from the commit of its release (with its base
+  # image pinned by digest), and runs Snakemake in its worker's container.
+  # Their images and the engine's come from third parties' registries.
+  # Needed by the gate, and so not skipped for edits of a pull request, like
+  # the other jobs
   integration:
-    name: Integration
+    name: Integration (${{ matrix.backend }})
     runs-on: ubuntu-latest
-    # Up to 5 minutes for the services to become healthy, after the image
-    # build, and up to 5 minutes for each wait of the script (`FINAL_WAIT`)
+    # Up to 10 minutes for the images (WESkit's is built from its source)
+    # and for the services to become healthy, and up to 5 minutes for each
+    # wait of the script (`FINAL_WAIT`)
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - backend: Sapporo
+            compose: tests/integration/compose.yaml
+            check: tests/integration/check.sh
+            project: prowes-integration
+          - backend: WESkit
+            compose: tests/integration/weskit/compose.yaml
+            check: tests/integration/weskit/check.sh
+            project: prowes-integration-weskit
     # The Compose files and project of the script (its defaults), for the
     # steps after it
     env:
-      COMPOSE_FILE: docker-compose.yaml:tests/smoke/compose.yaml:tests/integration/compose.yaml
-      COMPOSE_PROJECT_NAME: prowes-integration
+      COMPOSE_FILE: docker-compose.yaml:tests/smoke/compose.yaml:${{ matrix.compose }}
+      COMPOSE_PROJECT_NAME: ${{ matrix.project }}
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Start app and Sapporo
-        run: docker compose up -d --build --wait --wait-timeout 300
-      # Also writes the WES version of Sapporo's service info to the job
+      - name: Start app and ${{ matrix.backend }}
+        run: docker compose up -d --build --wait --wait-timeout 600
+      # Also writes the WES version of the backend's service info to the job
       # summary
-      - name: Check runs on Sapporo
-        run: tests/integration/check.sh
+      - name: Check runs on ${{ matrix.backend }}
+        run: "${CHECK}"
+        env:
+          CHECK: ${{ matrix.check }}
       - name: Show logs
         if: failure() || cancelled()
         run: docker compose logs

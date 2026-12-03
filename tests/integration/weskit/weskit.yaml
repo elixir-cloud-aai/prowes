@@ -1,0 +1,56 @@
+# Configuration of WESkit for the integration test (`compose.yaml` of this
+# directory, `WESKIT_CONFIG`), after the example configuration of WESkit's
+# Compose deployment (https://gitlab.com/one-touch-pipeline/weskit/deployment,
+# `weskit_config/config.yaml`): Snakemake runs in the container of the Celery
+# worker (`executor: local`), without login (proWES has no credentials for
+# WES instances yet, #182), without CORS
+DEBUG: false
+ENV: &environment production
+TESTING: false
+
+require_workdir_tag: false
+
+executor:
+  type: "local"
+
+# Served as WESkit's service info: of WES 1.1.0, as WESkit implements it
+static_service_info:
+  id: org.weskit.integration
+  name: WESkit
+  description: WESkit of proWES's integration test
+  organization:
+    name: ELIXIR On-Cloud
+    url: https://github.com/elixir-cloud-aai/prowes
+  type:
+    group: org.ga4gh
+    artifact: wes
+    version: 1.1.0
+  version: 1.0.0
+  environment: *environment
+  created_at: 2026-01-01T00:00:00Z
+  updated_at: 2026-01-01T00:00:00Z
+  contact_url: https://github.com/elixir-cloud-aai/prowes/issues
+  supported_filesystem_protocols:
+    - file
+  auth_instructions_url: https://github.com/elixir-cloud-aai/prowes
+  tags: {}
+
+# Snakemake of the image, outside containers; workflow type `SMK`, workflow
+# type version `9.16.3` (WESkit takes the engine version as the version of
+# the workflow type)
+workflow_engines:
+  SMK:
+    "9.16.3":
+      default_parameters:
+        - name: smk-cores
+          value: "1"
+          api: false
+          type: "Optional[int]"
+
+cors:
+  enabled: false
+
+login:
+  enabled: false
+
+celery: {}

@@ -7,6 +7,7 @@ publish the image as described in `docs/operations.md` ("Verifying images"),
 with the Docker Hub secrets in those jobs only.
 """
 
+from functools import partial
 from pathlib import Path
 import re
 from typing import Any
@@ -80,12 +81,64 @@ def test_job_names_unique() -> None:
     assert len(names) == len(set(names))
 
 
+MATRIX_VALUE = re.compile(r"\$\{\{\s*matrix\.(\w+)\s*\}\}")
+"""Value of a matrix entry in an expression (`${{ matrix.<key> }}`)."""
+
+
+def _matrix_value(values: dict[str, str], match: re.Match[str]) -> str:
+    """Get the value of a matrix entry that an expression names.
+
+    Args:
+        values: Values of the matrix entry, by key.
+        match: Match of `MATRIX_VALUE`.
+
+    Returns:
+        The value.
+    """
+    return values[match.group(1)]
+
+
+def _check_names(job: dict[str, Any]) -> str:
+    """Get the names of the checks of a job, as the docs list them.
+
+    Args:
+        job: Job of `ci.yml`.
+
+    Returns:
+        Its name; for a job whose name has values of its matrix entries
+        (`${{ matrix.<key> }}`, e.g., `Integration (${{ matrix.backend }})`),
+        the names of all entries (of `strategy.matrix.include`), separated by
+        commas.
+    """
+    name: str = job["name"]
+    if "matrix." not in name:
+        return name
+    names = []
+    for entry in job["strategy"]["matrix"]["include"]:
+        values = {key: str(value) for key, value in entry.items()}
+        names.append(MATRIX_VALUE.sub(partial(_matrix_value, values), name))
+    return ", ".join(names)
+
+
+def test_check_names_of_matrix() -> None:
+    """Names of matrix jobs list the names of all their checks."""
+    job = {
+        "name": "Integration (${{ matrix.backend }})",
+        "strategy": {"matrix": {"include": [{"backend": "A"}, {"backend": "B"}]}},
+    }
+    assert _check_names(job) == "Integration (A), Integration (B)"
+    assert _check_names({"name": "Lint"}) == "Lint"
+
+
 def test_docs_list_all_jobs() -> None:
-    """The jobs table of `docs/development.md` lists every job, by name."""
+    """The jobs table of `docs/development.md` lists every job, by name.
+
+    Matrix jobs are listed with the names of all their checks.
+    """
     text = (ROOT / "docs" / "development.md").read_text(encoding="utf-8")
     rows = re.findall(r"^\| `([\w-]+)` \| ([^|]+?) \|", text, re.MULTILINE)
     assert len(rows) == len(dict(rows))
-    assert dict(rows) == {job_id: job["name"] for job_id, job in _jobs().items()}
+    assert dict(rows) == {job_id: _check_names(job) for job_id, job in _jobs().items()}
 
 
 def test_gate_needs_all_jobs() -> None:

@@ -1,0 +1,9 @@
+# Writes a message (`message` of the run's `workflow_params`, which WESkit
+# passes to Snakemake as its config) to `greeting.txt` of the run directory
+rule greeting:
+    output:
+        "greeting.txt",
+    params:
+        message=config["message"],
+    shell:
+        "echo {params.message:q} > {output}"

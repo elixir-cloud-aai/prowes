@@ -1,0 +1,4 @@
+# Fails: its only job exits with status 1
+rule fail:
+    shell:
+        "exit 1"

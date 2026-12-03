@@ -1,0 +1,114 @@
+# Compose override for the integration test against WESkit (`check.sh` of
+# this directory, job `integration` of `.github/workflows/ci.yml`): proWES
+# forwards runs to WESkit, a real WES implementation, instead of the fake
+# WES of the smoke test. Use it on top of the smoke test's override, whose
+# fake WES is the identity provider here too:
+#
+#   export COMPOSE_FILE=docker-compose.yaml:tests/smoke/compose.yaml:tests/integration/weskit/compose.yaml
+#   export COMPOSE_PROJECT_NAME=prowes-integration-weskit
+#   docker compose up -d --build --wait --wait-timeout 600
+#
+# Relative paths are resolved against the directory of the first file, i.e.,
+# the repository root. WESkit publishes no image of its releases, so its
+# image is built from the commit of its release tag, on its base image
+# (pinned by digest), as WESkit's own CI does: its Dockerfile copies the
+# source onto the base image, which holds its Conda environment (with
+# Snakemake). Its REST API and its Celery worker use proWES's MongoDB
+# (database `WES`) and a Redis of their own, and share the run directories
+# (`WESKIT_DATA`);
+# the worker runs Snakemake in its own container (`executor: local`), on
+# the workflows of `workflows/` (`WESKIT_WORKFLOWS`), so no container is
+# started through the host's Docker socket
+
+# Settings of the app and the Celery worker
+x-integration: &integration
+  environment:
+    FOCA_CONFIG_OVERLAY: /integration/config.yaml
+    REQUESTS_CA_BUNDLE: /certs/ca.pem
+  volumes:
+    - ./tests/integration/weskit:/integration:ro
+    - smoke-certs-data:/certs:ro
+  depends_on:
+    fake-wes:
+      condition: service_healthy
+    weskit:
+      condition: service_healthy
+
+# Settings of WESkit's REST API and Celery worker (same image)
+x-weskit: &weskit
+  image: prowes-integration-weskit:1.0.0
+  pull_policy: build
+  build:
+    # WESkit 1.0.0 (tag `v1.0.0`), by commit
+    context: https://gitlab.com/one-touch-pipeline/weskit/api.git#a95ec25f28f410034b118502069d998b30051d35
+    args:
+      baseImage: registry.gitlab.com/one-touch-pipeline/weskit/api/base@sha256:fca427715498da3884ed83405ac79384ef01fe92a3f970a3dbb4d92884dbcfd9
+  working_dir: /weskit
+  entrypoint: ["conda", "run", "--no-capture-output", "-n", "weskit"]
+  environment:
+    WESKIT_CONFIG: /integration/weskit.yaml
+    WESKIT_DATABASE_URL: mongodb://mongodb:27017
+    WESKIT_DATA: /data
+    WESKIT_WORKFLOWS: /integration/workflows
+    BROKER_URL: redis://weskit-redis:6379
+    RESULT_BACKEND: redis://weskit-redis:6379
+  volumes:
+    - ./tests/integration/weskit:/integration:ro
+    - weskit-data:/data
+  depends_on:
+    mongodb:
+      condition: service_healthy
+    weskit-redis:
+      condition: service_healthy
+    weskit-data:
+      condition: service_completed_successfully
+
+services:
+
+  prowes:
+    <<: *integration
+
+  prowes-worker:
+    <<: *integration
+
+  # WESkit's REST API (uWSGI, port 5000), not published on the host; its
+  # health check probes its service info
+  weskit:
+    <<: *weskit
+    command: ["uwsgi", "--ini", "uwsgi_server/uwsgi.ini"]
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--output", "/dev/null", "http://localhost:5000/ga4gh/wes/v1/service-info"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+
+  # WESkit's Celery worker, which runs Snakemake for each run (task
+  # `run_command`, on Celery's default queue)
+  weskit-worker:
+    <<: *weskit
+    command: ["celery", "--app", "weskit.tasks.celery_worker.celery_app", "worker", "--loglevel", "INFO", "--concurrency", "4"]
+
+  # The run directories of WESkit (`WESKIT_DATA`), in a volume of their own,
+  # which belongs to root when it is created: owned by the user of WESkit's
+  # image
+  weskit-data:
+    image: prowes-integration-weskit:1.0.0
+    pull_policy: never
+    user: "0"
+    entrypoint: ["chown", "weskit:weskit", "/data"]
+    volumes:
+      - weskit-data:/data
+    restart: "no"
+
+  # Broker and result backend of WESkit's Celery
+  weskit-redis:
+    image: docker.io/library/redis:7.4.7-alpine@sha256:02f2cc4882f8bf87c79a220ac958f58c700bdec0dfb9b9ea61b62fb0e8f1bfcf
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+volumes:
+  weskit-data:

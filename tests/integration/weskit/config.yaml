@@ -1,0 +1,33 @@
+# Config overlay for the integration test against WESkit (`compose.yaml` of
+# this directory): runs go to WESkit, the one WES instance of the backend
+# list, at its service name in Docker Compose, over HTTP (`url_schemes`),
+# with the WES API at the path of the WES specification. Its service info
+# reports WES 1.1.0 (`weskit.yaml`), so no label `wes.version` is needed.
+# The Celery worker polls it every second. The fake WES of the smoke test
+# (`../../smoke/fake_wes.py`, not a backend here) is the identity provider
+# whose access tokens proWES requires, as in the smoke test
+# (`../../smoke/config.yaml`); proWES has no credentials for WESkit, which
+# requires none (#182). proWES accepts the workflow type of WESkit's
+# workflows (Snakemake, `SMK`, at the version of Snakemake in WESkit's
+# image, as WESkit takes it)
+service_info:
+  service:
+    workflow_type_versions:
+      SMK:
+        workflow_type_version:
+          - "9.16.3"
+security:
+  auth:
+    issuers:
+      - https://fake-wes/oidc/
+    audience:
+      - prowes-smoke
+custom:
+  post_runs:
+    polling_wait: 1
+  wes:
+    backends:
+      - type: ga4gh-wes
+        url: http://weskit:5000
+        url_schemes:
+          - http

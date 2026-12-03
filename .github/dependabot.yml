@@ -64,10 +64,12 @@ updates:
     groups:
       docker:
         patterns: ["*"]
-  # Images of the services in `docker-compose.yaml` and of Sapporo in the
-  # integration test (`tests/integration/compose.yaml`; see the group)
+  # Images of the services in `docker-compose.yaml` and of the integration
+  # tests: Sapporo (`tests/integration/compose.yaml`) and WESkit's Redis
+  # (`tests/integration/weskit/compose.yaml`; WESkit's own image is built
+  # from a commit, which Dependabot doesn't update); see the group
   - package-ecosystem: docker-compose
-    directories: ["/", "/tests/integration"]
+    directories: ["/", "/tests/integration", "/tests/integration/weskit"]
     patterns: ["*"]
     labels: ["type: dependencies"]
     multi-ecosystem-group: service-images
