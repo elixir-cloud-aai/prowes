@@ -1,7 +1,8 @@
 # shellcheck shell=bash
 # The kind cluster of the integration test against Conquest, sourced by
-# `setup.sh` and `check.sh` of this directory: its name, which `config.yaml`
-# and the CI job name too, and a guard against running on another cluster.
+# `setup.sh` and `check.sh` of this directory: its name (`config.yaml` and
+# the CI job, which can't read it, repeat it) and a guard against running
+# on another cluster.
 
 CLUSTER=prowes-conquest
 

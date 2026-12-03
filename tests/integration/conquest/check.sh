@@ -22,13 +22,13 @@
 # Run it from the repository root, with the base URL of proWES's WES API as
 # argument (default `http://localhost:8090/ga4gh/wes/v1`), after `setup.sh`
 # and after starting the services (see `compose.yaml`); needs curl, jq,
-# kubectl (with `KUBECONFIG` of the cluster) and Docker Compose, with
-# `COMPOSE_FILE` and `COMPOSE_PROJECT_NAME` as for `up` (the defaults
-# below). Each wait polls up to `FINAL_WAIT` times (default 600), about once
-# a second: the first run pulls Conquest's runner and task images. Every
-# request has a limit of 60 seconds (for the whole Compose call only where
-# `timeout` of GNU coreutils exists). On failure, it cancels the sleeping
-# run and shows the logs of the services.
+# kind and kubectl (with `KUBECONFIG` of the cluster; see `kind.sh`) and
+# Docker Compose, with `COMPOSE_FILE` and `COMPOSE_PROJECT_NAME` as for `up`
+# (the defaults below). Each wait polls up to `FINAL_WAIT` times (default
+# 600), about once a second: the first run pulls Conquest's runner and task
+# images. Every request has a limit of 60 seconds (for the whole Compose call
+# only where `timeout` of GNU coreutils exists). On failure, it cancels the
+# sleeping run and shows the logs of the services.
 set -euo pipefail
 
 api="${1:-http://localhost:8090/ga4gh/wes/v1}"
@@ -36,14 +36,14 @@ export COMPOSE_FILE="${COMPOSE_FILE:-docker-compose.yaml:tests/smoke/compose.yam
 export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-prowes-integration-conquest}"
 final_wait="${FINAL_WAIT:-600}"
 backend_name=Conquest
-backend_api=http://prowes-conquest-control-plane:30080/ga4gh/wes/v1
+# shellcheck source=tests/integration/conquest/kind.sh
+source "$(dirname "$0")/kind.sh"
+backend_api="http://${CLUSTER}-control-plane:30080/ga4gh/wes/v1"
 # The repository and commit of the workflows
 workflow_repository=https://github.com/elixir-cloud-aai/prowes
 WORKFLOW_REVISION=5f501d590d128aa2c0e081d85f81d57a3a932ca9
 # shellcheck source=tests/integration/lib.sh
 source "$(dirname "$0")/../lib.sh"
-# shellcheck source=tests/integration/conquest/kind.sh
-source "$(dirname "$0")/kind.sh"
 
 # The workflow types that the test runs at Conquest, one line each, with
 # these fields:

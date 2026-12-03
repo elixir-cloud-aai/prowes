@@ -438,7 +438,7 @@ kind delete cluster --name prowes-conquest
 
 Both scripts refuse to run unless the current context is kind's context of
 the cluster `prowes-conquest` and points to its API server
-(`tests/integration/conquest/kind.sh`).
+(`tests/integration/conquest/kind.sh`), so `check.sh` needs kind too.
 
 The first run pulls Conquest's Snakemake runner and task images (about
 900 MB each) and its WDL runner image (miniwdl), which takes a few

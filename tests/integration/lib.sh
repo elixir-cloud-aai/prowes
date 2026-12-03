@@ -26,26 +26,25 @@ running=""
 running_tag=""
 running_tag_name=integration_test_run
 
-# The identifiers of the runs of proWES (of the first 100) that aren't
-# finished and have the tag `${running_tag_name}` with the value `$1`
-tagged_runs() {
-  local run
-  for run in $(get_quietly "/runs?page_size=100" \
-      | jq -r '.runs[]? | select(.state | IN("COMPLETE", "EXECUTOR_ERROR",
-          "SYSTEM_ERROR", "CANCELED", "PREEMPTED") | not) | .run_id'); do
-    if get_quietly "/runs/${run}" \
-        | jq -e --arg name "${running_tag_name}" --arg value "$1" \
-          '.request.tags[$name] == $value' > /dev/null; then
-      echo "${run}"
-    fi
-  done
+# Request a path of proWES with the access token (on curl's standard
+# input), without checks, with further curl arguments (e.g., `-X POST`);
+# prints the response body
+quietly() {
+  local path="$1"
+  shift
+  printf 'Authorization: Bearer %s\n' "${token}" \
+    | curl --silent --max-time 60 --header @- "$@" "${api}${path}"
 }
 
-# Request a path of proWES with the access token (on curl's standard
-# input) and print the response body, without checks
-get_quietly() {
-  printf 'Authorization: Bearer %s\n' "${token}" \
-    | curl --silent --max-time 60 --header @- "${api}$1"
+# The identifiers of the runs of proWES that aren't finished and have the
+# tag `${running_tag_name}` with the value `$1` (the run list has the runs'
+# tags); looks at the newest 100 runs only, enough for one test run's stack
+tagged_runs() {
+  quietly "/runs?page_size=100" \
+    | jq -r --arg name "${running_tag_name}" --arg value "$1" \
+      '.runs[]? | select((.state | IN("COMPLETE", "EXECUTOR_ERROR",
+        "SYSTEM_ERROR", "CANCELED", "PREEMPTED") | not)
+        and .tags[$name] == $value) | .run_id'
 }
 
 on_exit() {
@@ -56,9 +55,7 @@ on_exit() {
       running="$(tagged_runs "${running_tag}" | head -n 1)" || true
     fi
     if [ -n "${running}" ]; then
-      printf 'Authorization: Bearer %s\n' "${token}" \
-        | curl --silent --output /dev/null --max-time 60 --header @- \
-          -X POST "${api}/runs/${running}/cancel" || true
+      quietly "/runs/${running}/cancel" -X POST --output /dev/null || true
     fi
     echo "Integration test failed; logs of the services:"
     docker compose logs --tail 100 || true
