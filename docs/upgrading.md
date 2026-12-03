@@ -30,6 +30,10 @@ zero replicas before upgrading (with the Helm chart: `kubectl scale
 deployment <release>-prowes --replicas=0`), or set their owners afterwards
 as above.
 
+Issuers whose URL contains `|` (or a comma or line break) need a
+`namespace` of their own in `security.auth.issuers`: FOCA 0.23 refuses to
+start otherwise, as such an issuer can't be the namespace of its subjects.
+
 ### MongoDB 4.4 or later
 
 Current PyMongo releases refuse to connect to older servers; Docker Compose

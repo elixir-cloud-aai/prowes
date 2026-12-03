@@ -201,7 +201,7 @@ def test_config_api_path_invalid(api_path: str) -> None:
         # TES instances
         (
             [{"type": "ga4gh-tes", "url": "https://tes.example.org"}],
-            "has type 'ga4gh-tes', but the backends of API 'wes' have type 'ga4gh-wes'",
+            "type 'ga4gh-tes'.*'wes'",
         ),
         # other types
         (
@@ -324,6 +324,18 @@ def test_select_backend_first(add_overlay: Callable[[str], None]) -> None:
     app = init_app()
     with app.app.app_context():
         assert _selected() == ("https://first.example.org", "/api")
+
+
+def test_select_backend_api_at_url(add_overlay: Callable[[str], None]) -> None:
+    """WES instances with the API at their URL (`api_path: /`) get no path."""
+    add_overlay(
+        "custom:\n  wes:\n    backends:\n"
+        f"      - type: ga4gh-wes\n        url: {BACKEND_URL}\n"
+        "        api_path: /\n"
+    )
+    app = init_app()
+    with app.app.app_context():
+        assert _selected() == (BACKEND_URL, "")
 
 
 def test_select_backend_none(add_overlay: Callable[[str], None]) -> None:

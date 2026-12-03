@@ -1095,15 +1095,27 @@ def test_tls_without_ca_bundle(
     assert info.value.reason == "tls_error"
 
 
-def test_tls_ca_bundle_missing(
+@pytest.mark.parametrize("bundle", ["missing", "empty", "no certificate"])
+def test_tls_ca_bundle_unusable(
     add_overlay: Callable[[str], None],
     monkeypatch: pytest.MonkeyPatch,
     fake_wes_tls: tuple[str, Path],
     tmp_path: Path,
+    bundle: str,
 ) -> None:
-    """A CA bundle that doesn't exist fails requests before they are sent."""
+    """Unusable CA bundles fail requests as TLS errors, never unverified.
+
+    A bundle that doesn't exist fails before connecting; an empty one, or one
+    without certificates, in the TLS handshake (nothing of the request is
+    sent).
+    """
     url, _ = fake_wes_tls
-    monkeypatch.setenv(CA_BUNDLE_ENV, str(tmp_path / "missing.pem"))
+    path = tmp_path / f"{bundle.replace(' ', '-')}.pem"
+    if bundle == "empty":
+        path.write_text("")
+    elif bundle == "no certificate":
+        path.write_text("not a certificate\n")
+    monkeypatch.setenv(CA_BUNDLE_ENV, str(path))
     add_overlay(
         f"custom:\n  wes:\n    backends:\n      - type: ga4gh-wes\n        url: {url}\n"
     )

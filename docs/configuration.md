@@ -109,7 +109,8 @@ Requests to WES instances go through FOCA's guarded HTTP client:
   private certificate authority; then only these are trusted, so add the
   public ones to the file if other WES instances need them). A bundle that
   doesn't exist, can't be read or holds no certificate fails each request
-  before it is sent, as a TLS error (FOCA's `ca_bundle`); verification is
+  before it is sent, as a TLS error (FOCA's `ca_bundle`), which is tried
+  again like other TLS errors (see [Retries](#retries)); verification is
   never turned off.
 - Configured WES instances may have private addresses (e.g., in the same
   cluster); discovered ones need public addresses, unless their registry
@@ -293,8 +294,9 @@ Request bodies, with all workflow attachments, are limited to
 `server.max_content_length` bytes (default: 10485760, i.e., 10 MiB), by
 FOCA: larger requests, also chunked ones, are rejected with `413 Content Too
 Large` before they are parsed. Requests without a valid token get `401
-Unauthorized` first, with their body unread, also if it is larger. A reverse proxy or ingress controller in front
-of proWES must allow bodies at least as large, or it rejects them first
+Unauthorized` first, with their body unread, also if it is larger. A reverse
+proxy or ingress controller in front of proWES must allow bodies at least as
+large, or it rejects them first
 (e.g., ingress-nginx allows 1 MiB by default; the Helm chart sets its
 annotation `nginx.ingress.kubernetes.io/proxy-body-size` to 10 MiB, see
 [Body size and rate limits](deployment.md#body-size-and-rate-limits); for
