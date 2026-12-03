@@ -36,7 +36,7 @@ backend_name=Conquest
 backend_api=http://prowes-conquest-control-plane:30080/ga4gh/wes/v1
 # The repository and commit of the workflows
 workflow_repository=https://github.com/elixir-cloud-aai/prowes
-WORKFLOW_REVISION=a8f313ca26aeccff6a56aaed59a3190747ce6e6c
+WORKFLOW_REVISION=9026a1ae8138a662da1786fffeccf98547bd280e
 # shellcheck source=tests/integration/lib.sh
 source "$(dirname "$0")/../lib.sh"
 
