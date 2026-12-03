@@ -1106,8 +1106,9 @@ def test_tls_ca_bundle_unusable(
     """Unusable CA bundles fail requests as TLS errors, never unverified.
 
     A bundle that doesn't exist fails before connecting; an empty one, or one
-    without certificates, in the TLS handshake (nothing of the request is
-    sent).
+    without certificates, when the TLS connection is set up (nothing of the
+    request is sent). The causes tell these failures from a certificate that
+    the public authorities don't trust (the bundle isn't ignored).
     """
     url, _ = fake_wes_tls
     path = tmp_path / f"{bundle.replace(' ', '-')}.pem"
@@ -1123,3 +1124,10 @@ def test_tls_ca_bundle_unusable(
     with app.app.app_context(), pytest.raises(EngineRequestNotSent) as info:
         WesClient(host=url).get_service_info()
     assert info.value.reason == "tls_error"
+    causes: list[str] = []
+    error: BaseException | None = info.value
+    while error is not None:
+        causes.append(str(error))
+        error = error.__cause__ or error.__context__
+    expected = "CA bundle not found" if bundle == "missing" else "NO_CERTIFICATE_OR_CRL"
+    assert any(expected in cause for cause in causes)
