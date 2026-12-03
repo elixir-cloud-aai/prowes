@@ -6,10 +6,10 @@
 # Snakemake and WDL workflows that complete, fail and are canceled while
 # they run, with their states, run logs and the run list as clients see
 # them, and the states, tasks and outputs that Conquest reports for them.
-# Requests carry an access
-# token of the smoke test's fake identity provider. It also reports the WES
-# versions of Conquest's service info (to the job summary in CI). The
-# functions it shares with the other integration tests are in `../lib.sh`.
+# Requests carry an access token of the smoke test's fake identity
+# provider. It also reports the WES versions of Conquest's service info (to
+# the job summary in CI). The functions it shares with the other
+# integration tests are in `../lib.sh`.
 #
 # Conquest fetches workflows from GitHub repositories only (a `git clone`
 # and a checkout of a commit of a branch or tag): the runs use the
@@ -62,7 +62,7 @@ workflow_types=(
 # Create a run of the workflow `$1` of the current workflow type with
 # parameters; the identifier is in `${id}`
 create() {
-  local path="${path_format//\{\}/$1}"
+  local path="${path_format//\{\}/"$1"}"
   check POST /runs 200 '.run_id | length > 0' \
     "workflow_params=$2" "workflow_type=${type}" \
     "workflow_type_version=${version}" "workflow_url=${workflow_repository}" \
