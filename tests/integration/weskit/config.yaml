@@ -7,15 +7,18 @@
 # (`../../smoke/fake_wes.py`, not a backend here) is the identity provider
 # whose access tokens proWES requires, as in the smoke test
 # (`../../smoke/config.yaml`); proWES has no credentials for WESkit, which
-# requires none (#182). proWES accepts the workflow type of WESkit's
-# workflows (Snakemake, `SMK`, at the version of Snakemake in WESkit's
-# image, as WESkit takes it)
+# requires none (#182). proWES accepts the workflow types of WESkit's
+# workflows (Snakemake, `SMK`, and Nextflow, `NFL`, at the versions of the
+# engines in WESkit's image, as WESkit takes them)
 service_info:
   service:
     workflow_type_versions:
       SMK:
         workflow_type_version:
           - "9.16.3"
+      NFL:
+        workflow_type_version:
+          - "25.04.3"
 security:
   auth:
     issuers:

@@ -344,11 +344,12 @@ The integration test against
 ([`tests/integration/weskit/`](https://github.com/elixir-cloud-aai/prowes/tree/dev/tests/integration/weskit),
 job Integration (WESkit)) runs the same way, with a Compose override,
 config overlay and script of its own; the scripts share their functions
-(`tests/integration/lib.sh`). It creates runs of the Snakemake workflows
-of `tests/integration/weskit/workflows/`: one that completes (its run log,
-its output file at WESkit and the run list), one that fails
-(`EXECUTOR_ERROR`), and one that WESkit can't cancel (see below). Run it
-from the repository root:
+(`tests/integration/lib.sh`). It creates runs of the workflows of
+`tests/integration/weskit/workflows/`, for each workflow type that WESkit
+runs (Snakemake and Nextflow, each workflow in both languages): one that
+completes (its run log, its output file at WESkit with the run's
+parameter, and the run list), one that fails (`EXECUTOR_ERROR`), and one
+that WESkit can't cancel (see below). Run it from the repository root:
 
 ```bash
 export COMPOSE_FILE=docker-compose.yaml:tests/smoke/compose.yaml:tests/integration/weskit/compose.yaml
@@ -361,8 +362,9 @@ docker compose down --volumes
 WESkit publishes no images of its releases (its registry has images of
 2023 and older), so Compose builds WESkit 1.0.0 from the commit of its tag
 `v1.0.0` (`a95ec25`), on WESkit's base image, pinned by digest, which holds
-its Conda environment with Snakemake 9.16.3; WESkit's own CI builds its
-image the same way. Dependabot updates neither: to move to another WESkit
+its Conda environment with Snakemake 9.16.3 and Nextflow 25.04.3 (which
+runs offline); WESkit's own CI builds its image the same way. Dependabot
+updates neither: to move to another WESkit
 release, set the commit of its tag in the `build` context of
 `tests/integration/weskit/compose.yaml`, and the digest of the base image
 that WESkit's CI uses for it
@@ -387,9 +389,9 @@ Where WESkit 1.0.0 differs from WES 1.1.0, the test accommodates it:
   directory, and the runs name them relative to it (e.g.,
   `hello/Snakefile`).
 - It runs Snakemake and Nextflow workflows (`SMK`, `NFL`) only, and takes
-  the version of the engine as the version of the workflow type (`SMK`,
-  `9.16.3`), which proWES must accept too: the config overlay adds it to
-  proWES's `workflow_type_versions`.
+  the version of the engine as the version of the workflow type (`SMK`
+  `9.16.3`, `NFL` `25.04.3`), which proWES must accept too: the config
+  overlay adds them to proWES's `workflow_type_versions`.
 - Its run logs list the outputs as `{"filesystem": [<paths>]}`, not as an
   object of output names, and `stdout` and `stderr` as paths in the run
   directory, not as URLs; the test checks the output file in WESkit's run

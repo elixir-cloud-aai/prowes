@@ -52,6 +52,10 @@ x-weskit: &weskit
     WESKIT_WORKFLOWS: /integration/workflows
     BROKER_URL: redis://weskit-redis:6379
     RESULT_BACKEND: redis://weskit-redis:6379
+    # Nextflow runs offline (no updates or plugin downloads), with its home
+    # in the run directories' volume
+    NXF_OFFLINE: "true"
+    NXF_HOME: /data/.nextflow
   volumes:
     - ./tests/integration/weskit:/integration:ro
     - weskit-data:/data
