@@ -3,10 +3,10 @@
 # that runs workflows on its own TES on Kubernetes, set up on a kind
 # cluster by `setup.sh` and reached by proWES as `compose.yaml` of this
 # directory describes (on top of the smoke test's override): runs of
-# Snakemake and WDL workflows that complete, fail and are canceled while they
-# run,
-# with their states, run logs and the run list as clients see them, and the
-# states and tasks that Conquest reports for them. Requests carry an access
+# Snakemake and WDL workflows that complete, fail and are canceled while
+# they run, with their states, run logs and the run list as clients see
+# them, and the states, tasks and outputs that Conquest reports for them.
+# Requests carry an access
 # token of the smoke test's fake identity provider. It also reports the WES
 # versions of Conquest's service info (to the job summary in CI). The
 # functions it shares with the other integration tests are in `../lib.sh`.
@@ -39,28 +39,30 @@ backend_name=Conquest
 backend_api=http://prowes-conquest-control-plane:30080/ga4gh/wes/v1
 # The repository and commit of the workflows
 workflow_repository=https://github.com/elixir-cloud-aai/prowes
-WORKFLOW_REVISION=944d42802106b63084eca5f54df5d89a8bf7589d
+WORKFLOW_REVISION=5f501d590d128aa2c0e081d85f81d57a3a932ca9
 # shellcheck source=tests/integration/lib.sh
 source "$(dirname "$0")/../lib.sh"
 
-# The workflow types that the test runs at Conquest, as `<type> <type
-# version> <engine parameter> <path> <greeting task>` lines: Snakemake at
-# the version of Snakemake that Conquest runs (which Conquest takes as the
-# version of the workflow type), and WDL; the engine parameter names the
-# workflow file, whose path has `%s` for the workflow (`hello`, `fail`,
-# `sleep`); the run of `hello` has a task whose name starts with the
-# greeting task
+# The workflow types that the test runs at Conquest, one line each, with
+# these fields:
+# - the type and its version: Snakemake at the version of Snakemake that
+#   Conquest runs (which Conquest takes as the version of the workflow
+#   type), and WDL;
+# - the engine parameter that names the workflow file, and the file's path,
+#   with `{}` for the workflow (`hello`, `fail`, `sleep`);
+# - the start of the name of the task of `hello` that writes the greeting;
+# - the key of the greeting file in the outputs of a run of `hello` at
+#   Conquest (the output of `workflows/hello/main.wdl`), or `-` where
+#   Conquest lists no outputs (Snakemake)
 workflow_types=(
-  "SMK 9.17.3 snakefile tests/integration/weskit/workflows/%s/Snakefile snakejob.greeting."
-  "WDL 1.0 main_workflow_path tests/integration/conquest/workflows/%s/main.wdl call-greeting"
+  "SMK 9.17.3 snakefile tests/integration/weskit/workflows/{}/Snakefile snakejob.greeting. -"
+  "WDL 1.0 main_workflow_path tests/integration/conquest/workflows/{}/main.wdl call-greeting hello.greeting_file"
 )
 
 # Create a run of the workflow `$1` of the current workflow type with
 # parameters; the identifier is in `${id}`
 create() {
-  local path
-  # shellcheck disable=SC2059 # the format is the path of `workflow_types`
-  printf -v path "${path_format}" "$1"
+  local path="${path_format//\{\}/$1}"
   check POST /runs 200 '.run_id | length > 0' \
     "workflow_params=$2" "workflow_type=${type}" \
     "workflow_type_version=${version}" "workflow_url=${workflow_repository}" \
@@ -69,10 +71,14 @@ create() {
 }
 
 # The content of an object of Conquest's S3 server (`s3://<bucket>/<key>`),
-# read from the server's directory
+# read from the server's directory; refuses other URLs
 s3_file() {
-  local key="${1#s3://}"
-  kubectl -n conquest exec deploy/s3 -c versitygw -- cat "/data/${key}"
+  if [[ "$1" != s3://* || "$1" == *..* ]]; then
+    echo "::error::not an object of Conquest's S3 server: $1" >&2
+    return 1
+  fi
+  limited kubectl -n conquest exec deploy/s3 -c versitygw -- \
+    cat "/data/${1#s3://}"
 }
 
 # The Pods of a run at Conquest (its runner and its tasks, which carry the
@@ -83,10 +89,18 @@ s3_file() {
 run_pods() {
   local remote
   remote="$(backend_id "$1")" || return 1
-  kubectl -n conquest get pods -l "conquest.io/run-id=${remote}" \
+  limited kubectl -n conquest get pods -l "conquest.io/run-id=${remote}" \
     ${2:+--field-selector "$2"} --no-headers \
     -o custom-columns='TYPE:.metadata.labels.conquest\.io/job-type,NAME:.metadata.name,PHASE:.status.phase'
 }
+
+# Only on the kind cluster of `setup.sh`: the test reads Pods and files of
+# the current context's cluster
+context="$(kubectl config current-context)"
+if [ "${context}" != kind-prowes-conquest ]; then
+  echo "::error::the current context is ${context}, not kind-prowes-conquest"
+  exit 1
+fi
 
 echo "Conquest: service info"
 report_versions
@@ -95,7 +109,7 @@ get_token
 
 for workflow_type in "${workflow_types[@]}"; do
   read -r type version engine_parameter path_format greeting_task \
-    <<< "${workflow_type}"
+    output_key <<< "${workflow_type}"
 
   echo "proWES: a run that completes (${type})"
   message="integration-$(date +%s)-${RANDOM}"
@@ -125,9 +139,9 @@ for workflow_type in "${workflow_types[@]}"; do
   fi
   # Conquest lists the outputs of WDL runs (not of Snakemake runs) in the run
   # log, as objects of its S3 server: the greeting holds the message
-  if [ "${type}" = WDL ]; then
+  if [ "${output_key}" != - ]; then
     greeting="$(backend GET "/runs/${remote}" \
-      | jq -r '.body.outputs["hello.greeting_file"] // empty')"
+      | jq -r --arg key "${output_key}" '.body.outputs[$key] // empty')"
     [ -n "${greeting}" ] \
       || { echo "::error::run ${done_id} has no greeting at Conquest"; exit 1; }
     [ "$(s3_file "${greeting}")" = "${message}" ] \

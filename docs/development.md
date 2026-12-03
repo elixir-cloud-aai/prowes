@@ -420,10 +420,9 @@ the Snakefiles of the WESkit test) and WDL (the workflows of
 completes (its run log, its task at Conquest, the run list and, for WDL,
 its output file), one that fails (`EXECUTOR_ERROR`), and one that is
 canceled while it runs (also at Conquest, whose runner and task Pods must
-be gone). Run
-it from the repository root, with kind, kubectl and helm, and a kubeconfig
-of its own outside the repository (so that the cluster's credentials can't
-be committed):
+be gone). Run it from the repository root, with kind, kubectl and helm,
+and a kubeconfig of its own outside the repository (so that the cluster's
+credentials can't be committed):
 
 ```bash
 export KUBECONFIG="${TMPDIR:-/tmp}/prowes-conquest.kubeconfig"
@@ -438,12 +437,14 @@ kind delete cluster --name prowes-conquest
 ```
 
 The first run pulls Conquest's Snakemake runner and task images (about
-900 MB each) and its WDL runner image, which takes a few minutes; the WDL
-tasks run in a Debian image pinned by digest in the workflows (miniwdl
-runs task commands with bash). Dependabot updates none of
-Conquest's images, nor PostgreSQL's and versitygw's in `cluster.yaml`: to
-move to another Conquest commit, set it in `setup.sh` and the digests of
-its `sha-<commit>` images in `values.yaml`.
+900 MB each) and its WDL runner image (miniwdl), which takes a few
+minutes; the WDL tasks run in a Debian image pinned by digest in the
+workflows (miniwdl runs task commands with bash). Dependabot updates none
+of Conquest's images, nor PostgreSQL's and versitygw's in `cluster.yaml`,
+nor the Debian image of the WDL workflows: to move to another Conquest
+commit, set it in `setup.sh` and the digests of its `sha-<commit>` images
+in `values.yaml`; a new Debian image takes a change of the workflows (see
+`WORKFLOW_REVISION` below).
 
 Where Conquest differs from WES 1.1.0, the test accommodates it:
 
@@ -476,7 +477,8 @@ Where Conquest differs from WES 1.1.0, the test accommodates it:
   naming another main script) at its root, before it applies
   `-main-script`. This repository has neither, so an `NFL` run of the
   WESkit test's Nextflow scripts ends in `EXECUTOR_ERROR` before any task
-  runs (CONQUEST_ISSUE).
+  runs
+  ([generic-issues#194](https://github.com/elixir-cloud-aai/generic-issues/issues/194)).
 
 ### WES implementations not covered
 

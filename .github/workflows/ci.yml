@@ -377,8 +377,9 @@ jobs:
     runs-on: ubuntu-latest
     # Up to 10 minutes for the images (WESkit's is built from its source)
     # and for the services to become healthy, and up to 5 minutes (10 for
-    # Conquest, whose first run pulls its runner and task images) for each
-    # wait of the script (`FINAL_WAIT`)
+    # Conquest, whose first runs pull its Snakemake and WDL runner and task
+    # images) for each wait of the script (`FINAL_WAIT`); the runs take a
+    # few minutes in all
     timeout-minutes: 45
     strategy:
       fail-fast: false
