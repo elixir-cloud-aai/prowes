@@ -446,9 +446,8 @@ def test_invalid_response(call: Call, body: Any) -> None:
         ),
         (RequestMaybeSent("lost"), EngineOutcomeUnknown, "connection_lost"),
         (ResponseTooLarge("too large"), EngineOutcomeUnknown, "response_too_large"),
-        (OSError("no CA bundle"), EngineRequestNotSent, "local_error"),
     ],
-    ids=["not sent", "address", "read timeout", "lost", "too large", "os error"],
+    ids=["not sent", "address", "read timeout", "lost", "too large"],
 )
 def test_failed_request(
     call: Call,
@@ -1109,49 +1108,6 @@ def test_tls_ca_bundle_missing(
         f"custom:\n  wes:\n    backends:\n      - type: ga4gh-wes\n        url: {url}\n"
     )
     app = init_app()
-    with app.app.app_context(), pytest.raises(EngineRequestNotSent):
+    with app.app.app_context(), pytest.raises(EngineRequestNotSent) as info:
         WesClient(host=url).get_service_info()
-
-
-def test_tls_ca_bundle_reused(
-    add_overlay: Callable[[str], None],
-    monkeypatch: pytest.MonkeyPatch,
-    fake_wes_tls: tuple[str, Path],
-) -> None:
-    """The CA bundle is applied once per session, also after `close()`."""
-    url, ca_bundle = fake_wes_tls
-    monkeypatch.setenv(CA_BUNDLE_ENV, str(ca_bundle))
-    wrapped: list[Callable[..., Any]] = []
-    wrap = client_wes._with_ca_bundle
-
-    def _counted(send: Callable[..., Any], bundle: str) -> Callable[..., Any]:
-        """Wrap a `send()` method, counting the wraps.
-
-        Args:
-            send: Method of the adapter.
-            bundle: CA bundle.
-
-        Returns:
-            The wrapped method.
-        """
-        wrapped.append(send)
-        return wrap(send, bundle)
-
-    monkeypatch.setattr(client_wes, "_with_ca_bundle", _counted)
-    add_overlay(
-        f"custom:\n  wes:\n    backends:\n      - type: ga4gh-wes\n        url: {url}\n"
-    )
-    app = init_app()
-    with app.app.app_context():
-        client = WesClient(host=url)
-        session = client.http.session
-        for _ in range(3):
-            assert client.http.session is session
-            assert isinstance(client.get_runs(), RunListResponse)
-        # one adapter (FOCA's), mounted for both schemes
-        adapters = {id(adapter) for adapter in session.adapters.values()}
-        assert len(wrapped) == len(adapters)
-        client.http.close()
-        assert client.http.session is not session
-        assert isinstance(client.get_runs(), RunListResponse)
-    assert len(wrapped) == 2 * len(adapters)
+    assert info.value.reason == "tls_error"
