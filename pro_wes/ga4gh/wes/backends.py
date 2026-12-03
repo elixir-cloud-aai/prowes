@@ -81,8 +81,10 @@ def check_backends() -> None:
 
     Must be called in an app context. Reads no registry, and fetches no
     token. Logs how WES instances are called, with warnings for those
-    without tokens (`auth: basic` or `none`) and for `http` (cf.
-    :py:func:`foca.plugins.backends.check_backends`).
+    without tokens (`auth: basic` or `none`), for `http` (cf.
+    :py:func:`foca.plugins.backends.check_backends`), and for registry
+    entries whose WES instances would share proWES's token with all others
+    (`auth: client_credentials` without `audience_parameter`).
 
     Raises:
         RuntimeError: The list has registry entries, but proWES has no public

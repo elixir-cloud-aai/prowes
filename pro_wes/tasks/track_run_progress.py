@@ -116,24 +116,15 @@ def task__track_run_progress(
         db_client.update_run_state(state=State.INITIALIZING.value)
 
         # with the credentials of the WES instance's entry, looked up for
-        # each request (fresh tokens for long runs)
-        wes_client: WesClient = WesClient(
+        # each request (fresh tokens for long runs); never the credentials
+        # of another WES instance
+        wes_client = _listed_client(
+            db_client=db_client,
             host=remote_host,
             base_path=remote_base_path,
+            attempts=controller_config.polling_attempts,
+            wait=controller_config.polling_wait,
         )
-        try:
-            # never the credentials of another WES instance
-            wes_client.require_listed()
-        except EngineRequestNotSent:
-            logger.error(
-                "[%s] WES instance %s of the run is not in the backend list"
-                " (`custom.wes.backends`): the run can't be tracked without"
-                " its credentials",
-                task_id,
-                remote_host,
-            )
-            db_client.set_system_error()
-            raise
 
         wes_version = _stored_wes_version(db_client=db_client)
 
@@ -202,6 +193,62 @@ def task__track_run_progress(
 
     logger.info("[%s] Processing completed.", task_id)
     return task_id
+
+
+def _listed_client(
+    db_client: DbDocumentConnector,
+    host: str,
+    base_path: str,
+    attempts: int,
+    wait: float,
+) -> WesClient:
+    """Get a client of the WES instance of a run, if the backend list yields it.
+
+    Looked up again, up to `attempts` more times, after waits of `wait`
+    seconds, as the list may not yield it for a while (e.g., a registry that
+    can't be read yet, after the worker started).
+
+    Args:
+        db_client: Connector to the run document.
+        host: Base URL of the WES instance.
+        base_path: Path of its WES API.
+        attempts: Further lookups after the first.
+        wait: Seconds between lookups.
+
+    Returns:
+        The client.
+
+    Raises:
+        pro_wes.exceptions.EngineRequestNotSent: The backend list doesn't
+            yield the WES instance (reason `no_credentials`); the run state
+            is set to `SYSTEM_ERROR`.
+    """
+    attempt = 1
+    while True:
+        wes_client = WesClient(host=host, base_path=base_path)
+        try:
+            wes_client.require_listed()
+        except EngineRequestNotSent:
+            if attempt <= attempts:
+                attempt += 1
+                logger.warning(
+                    "[%s] WES instance %s of the run is not in the backend"
+                    " list (`custom.wes.backends`); looking it up again",
+                    db_client.task_id,
+                    host,
+                )
+                sleep(wait)
+                continue
+            logger.error(
+                "[%s] WES instance %s of the run is not in the backend list"
+                " (`custom.wes.backends`): the run can't be tracked without"
+                " its credentials",
+                db_client.task_id,
+                host,
+            )
+            db_client.set_system_error()
+            raise
+        return wes_client
 
 
 def _stored_wes_version(db_client: DbDocumentConnector) -> WesVersion:

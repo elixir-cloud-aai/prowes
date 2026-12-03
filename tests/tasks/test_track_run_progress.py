@@ -9,6 +9,7 @@ from foca import get_collection
 import pytest
 
 from pro_wes.exceptions import EngineProblem, EngineRequestNotSent, EngineUnavailable
+from pro_wes.ga4gh.wes import client_wes
 from pro_wes.ga4gh.wes.client_wes import WesClient
 from pro_wes.ga4gh.wes.models import ErrorResponse, RunStatus, State
 from pro_wes.ga4gh.wes.versions import WesVersion
@@ -248,6 +249,33 @@ def test_track_run_legacy_token(monkeypatch: pytest.MonkeyPatch) -> None:
     finally:
         task__track_run_progress.pop_request()
     assert result == TASK_ID
+
+
+@pytest.mark.usefixtures("run")
+def test_track_run_backend_found_later(monkeypatch: pytest.MonkeyPatch) -> None:
+    """WES instances that the list yields only later are looked up again (#182).
+
+    E.g., one of a registry that can't be read when tracking starts.
+    """
+    _fake_remote(monkeypatch, [RunStatus(run_id=REMOTE_RUN_ID, state=State.COMPLETE)])
+    lookups: list[str] = []
+    found = client_wes.find_backend
+
+    def _find_backend(host: str) -> Any:
+        """Yield no WES instance at the first lookup, then the listed one.
+
+        Args:
+            host: Base URL of the WES instance.
+
+        Returns:
+            Nothing at the first lookup, then what the backend list yields.
+        """
+        lookups.append(host)
+        return None if len(lookups) == 1 else found(host)
+
+    monkeypatch.setattr(client_wes, "find_backend", _find_backend)
+    assert _track() == TASK_ID
+    assert len(lookups) == 2
 
 
 @pytest.mark.usefixtures("run")

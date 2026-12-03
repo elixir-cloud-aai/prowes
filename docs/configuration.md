@@ -154,8 +154,10 @@ Requests to WES instances go through FOCA's guarded HTTP client:
   entry has `allow_private_addresses`. Runs whose WES instance the backend
   list no longer yields (e.g., after it was removed, or while its registry
   yields none, after `max_stale`) get no requests, as proWES has no
-  credentials for it: tracking them fails (`SYSTEM_ERROR`), and canceling
-  them fails with `500`; the worker decides this when it starts tracking a
+  credentials for it: tracking them fails (`SYSTEM_ERROR`) once the worker
+  hasn't found the WES instance in `custom.post_runs.polling_attempts`
+  further lookups, `polling_wait` seconds apart (e.g., while a registry
+  can't be read), and canceling them fails with `500`; the worker decides this when it starts tracking a
   run.
 - They don't follow redirects (a redirect fails the request, as if the WES
   instance were unavailable): set the URL that the WES API is served at.

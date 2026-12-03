@@ -85,8 +85,8 @@ registry entry (`client_credentials` or `none`). Without
 `audience_parameter`, all WES instances get the same token, so each of them
 could replay it at the others: set `audience_parameter` (if the identity
 provider supports it) when WES instances aren't equally trusted, e.g.,
-with registry entries (proWES warns on startup otherwise), or give
-registry entries `auth: none`. The credentials are looked
+with registry entries, or give registry entries `auth: none`; proWES
+warns on startup about registry entries that would share the token. The credentials are looked
 up for each request, from the entry of the WES instance in the current
 backend list: proWES sends no request (and no credentials) to WES instances
 that the list no longer yields, e.g., after their entry was removed;
