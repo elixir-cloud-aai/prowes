@@ -45,7 +45,7 @@ any answer, also `502`, `503` and `504`, which gateways in front of WES
 instances send also after the WES instance got the request.
 """
 
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 import logging
 import os
 import time
@@ -61,7 +61,6 @@ from foca.utils.http import (
     ResponseTooLarge,
 )
 from pydantic import BaseModel, TypeAdapter, ValidationError
-import requests
 from urllib3 import encode_multipart_formdata
 
 from pro_wes.config_models import CustomConfig, Retry, Timeout
@@ -102,11 +101,10 @@ they are tried again (not, e.g., `response_too_large` or `redirect`, which
 another try wouldn't change)."""
 
 NOT_RETRIED_REASONS = frozenset(
-    {"not_public", "invalid_url", "invalid_request", "invalid_header", "local_error"}
+    {"not_public", "invalid_url", "invalid_request", "invalid_header"}
 )
 """Reasons of requests not sent that another try wouldn't change (the host
-has no allowed address, the URL or the request is invalid, or proWES failed
-before sending, e.g., to read the CA bundle)."""
+has no allowed address, or the URL or the request is invalid)."""
 
 _sleep = time.sleep
 """Function that waits between two tries (replaced in tests)."""
@@ -142,86 +140,6 @@ def _retried_status(method: str, status: int) -> bool:
         `RETRIED_STATUSES`.
     """
     return method in SAFE_METHODS and status in RETRIED_STATUSES
-
-
-class _GuardedHttp(GuardedClient):
-    """Guarded HTTP client that may verify with other certificate authorities.
-
-    FOCA's guarded client verifies TLS certificates with the public
-    certificate authorities only (it ignores the environment, also
-    `REQUESTS_CA_BUNDLE`); with a CA bundle, its `https` requests are
-    verified with that one instead (never without verification).
-
-    Attributes:
-        ca_bundle: Path of the file or directory of the certificate
-            authorities, if any.
-    """
-
-    def __init__(self, *, ca_bundle: str | None = None, **kwargs: Any) -> None:
-        """Create the client.
-
-        Args:
-            ca_bundle: Path of the file or directory of the certificate
-                authorities; `None` for the public ones.
-            **kwargs: Keyword arguments of
-                :py:class:`foca.utils.http.GuardedClient`.
-        """
-        super().__init__(**kwargs)
-        self.ca_bundle = ca_bundle
-
-    @property
-    def session(self) -> requests.Session:
-        """Get the session of the client, created on first use.
-
-        Returns:
-            FOCA's guarded session, whose `https` requests are verified with
-            the CA bundle, if any.
-        """
-        session = super().session
-        if self.ca_bundle is not None:
-            # FOCA's guarded adapter, mounted for both schemes (`verify` only
-            # matters for `https`); FOCA 0.22 has no option for other
-            # certificate authorities and passes `verify=True` to `send()`
-            # (`test_tls_with_ca_bundle` fails should that change); wrapped
-            # once per session (FOCA creates a new one after `close()`)
-            for adapter in session.adapters.values():
-                if not getattr(adapter, "_prowes_ca_bundle", False):
-                    adapter.send = _with_ca_bundle(  # type: ignore[method-assign]
-                        adapter.send, self.ca_bundle
-                    )
-                    adapter._prowes_ca_bundle = True  # type: ignore[attr-defined]
-        return session
-
-
-def _with_ca_bundle(send: Callable[..., Any], ca_bundle: str) -> Callable[..., Any]:
-    """Wrap the `send()` method of a transport adapter to use a CA bundle.
-
-    Args:
-        send: Method of the adapter.
-        ca_bundle: Path of the file or directory of the certificate
-            authorities.
-
-    Returns:
-        Method that verifies with the CA bundle where `send()` would verify
-        with the public certificate authorities (`verify=True`, as FOCA's
-        guarded client always sends); never without verification.
-    """
-
-    def _send(request: requests.PreparedRequest, **kwargs: Any) -> Any:
-        """Send a request, verified with the CA bundle.
-
-        Args:
-            request: Prepared request.
-            **kwargs: Other arguments of `send()`.
-
-        Returns:
-            Response.
-        """
-        if kwargs.get("verify", True) is True:
-            kwargs["verify"] = ca_bundle
-        return send(request, **kwargs)
-
-    return _send
 
 
 def _access(host: str) -> tuple[bool, bool]:
@@ -325,7 +243,7 @@ class WesClient:
         self.timeout: float = config.defaults.timeout
         self.retry: Retry = config.wes.retry if retry is None else retry
         allow_http, allow_private_addresses = _access(host)
-        self.http: GuardedClient = _GuardedHttp(
+        self.http = GuardedClient(
             ca_bundle=os.environ.get(CA_BUNDLE_ENV) or None,
             timeout=self.timeout,
             allow_http=allow_http,
@@ -752,8 +670,8 @@ class WesClient:
             pro_wes.exceptions.EngineRequestNotSent: The WES instance
                 certainly didn't get the request (e.g., its host has no
                 allowed address, connecting or the TLS handshake failed, the
-                timeout passed before sending, or the CA bundle can't be
-                read).
+                timeout passed before sending, or the CA bundle doesn't exist
+                or holds no certificate).
             pro_wes.exceptions.EngineOutcomeUnknown: The WES instance may
                 have got the request (e.g., the response timed out, or is
                 larger than `custom.wes.max_response_size`, or a redirect).
@@ -783,13 +701,6 @@ class WesClient:
             raise EngineOutcomeUnknown(str(exc), reason=exc.reason) from exc
         except RequestNotSent as exc:
             raise EngineRequestNotSent(str(exc), reason=exc.reason) from exc
-        except OSError as exc:
-            # e.g., a CA bundle that doesn't exist (`cert_verify()` of
-            # requests), before anything is sent
-            raise EngineRequestNotSent(
-                f"{method} {url} not sent: {type(exc).__name__}",
-                reason="local_error",
-            ) from exc
         # the WES instance (or a proxy in front of it) got the request and may
         # have processed it, but sent no usable answer
         if 300 <= response.status < 400:

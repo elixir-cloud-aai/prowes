@@ -446,9 +446,8 @@ def test_invalid_response(call: Call, body: Any) -> None:
         ),
         (RequestMaybeSent("lost"), EngineOutcomeUnknown, "connection_lost"),
         (ResponseTooLarge("too large"), EngineOutcomeUnknown, "response_too_large"),
-        (OSError("no CA bundle"), EngineRequestNotSent, "local_error"),
     ],
-    ids=["not sent", "address", "read timeout", "lost", "too large", "os error"],
+    ids=["not sent", "address", "read timeout", "lost", "too large"],
 )
 def test_failed_request(
     call: Call,
@@ -1096,62 +1095,39 @@ def test_tls_without_ca_bundle(
     assert info.value.reason == "tls_error"
 
 
-def test_tls_ca_bundle_missing(
+@pytest.mark.parametrize("bundle", ["missing", "empty", "no certificate"])
+def test_tls_ca_bundle_unusable(
     add_overlay: Callable[[str], None],
     monkeypatch: pytest.MonkeyPatch,
     fake_wes_tls: tuple[str, Path],
     tmp_path: Path,
+    bundle: str,
 ) -> None:
-    """A CA bundle that doesn't exist fails requests before they are sent."""
+    """Unusable CA bundles fail requests as TLS errors, never unverified.
+
+    A bundle that doesn't exist fails before connecting; an empty one, or one
+    without certificates, when the TLS connection is set up (nothing of the
+    request is sent). The causes tell these failures from a certificate that
+    the public authorities don't trust (the bundle isn't ignored).
+    """
     url, _ = fake_wes_tls
-    monkeypatch.setenv(CA_BUNDLE_ENV, str(tmp_path / "missing.pem"))
+    path = tmp_path / f"{bundle.replace(' ', '-')}.pem"
+    if bundle == "empty":
+        path.write_text("")
+    elif bundle == "no certificate":
+        path.write_text("not a certificate\n")
+    monkeypatch.setenv(CA_BUNDLE_ENV, str(path))
     add_overlay(
         f"custom:\n  wes:\n    backends:\n      - type: ga4gh-wes\n        url: {url}\n"
     )
     app = init_app()
-    with app.app.app_context(), pytest.raises(EngineRequestNotSent):
+    with app.app.app_context(), pytest.raises(EngineRequestNotSent) as info:
         WesClient(host=url).get_service_info()
-
-
-def test_tls_ca_bundle_reused(
-    add_overlay: Callable[[str], None],
-    monkeypatch: pytest.MonkeyPatch,
-    fake_wes_tls: tuple[str, Path],
-) -> None:
-    """The CA bundle is applied once per session, also after `close()`."""
-    url, ca_bundle = fake_wes_tls
-    monkeypatch.setenv(CA_BUNDLE_ENV, str(ca_bundle))
-    wrapped: list[Callable[..., Any]] = []
-    wrap = client_wes._with_ca_bundle
-
-    def _counted(send: Callable[..., Any], bundle: str) -> Callable[..., Any]:
-        """Wrap a `send()` method, counting the wraps.
-
-        Args:
-            send: Method of the adapter.
-            bundle: CA bundle.
-
-        Returns:
-            The wrapped method.
-        """
-        wrapped.append(send)
-        return wrap(send, bundle)
-
-    monkeypatch.setattr(client_wes, "_with_ca_bundle", _counted)
-    add_overlay(
-        f"custom:\n  wes:\n    backends:\n      - type: ga4gh-wes\n        url: {url}\n"
-    )
-    app = init_app()
-    with app.app.app_context():
-        client = WesClient(host=url)
-        session = client.http.session
-        for _ in range(3):
-            assert client.http.session is session
-            assert isinstance(client.get_runs(), RunListResponse)
-        # one adapter (FOCA's), mounted for both schemes
-        adapters = {id(adapter) for adapter in session.adapters.values()}
-        assert len(wrapped) == len(adapters)
-        client.http.close()
-        assert client.http.session is not session
-        assert isinstance(client.get_runs(), RunListResponse)
-    assert len(wrapped) == 2 * len(adapters)
+    assert info.value.reason == "tls_error"
+    causes: list[str] = []
+    error: BaseException | None = info.value
+    while error is not None:
+        causes.append(str(error))
+        error = error.__cause__ or error.__context__
+    expected = "CA bundle not found" if bundle == "missing" else "NO_CERTIFICATE_OR_CRL"
+    assert any(expected in cause for cause in causes)

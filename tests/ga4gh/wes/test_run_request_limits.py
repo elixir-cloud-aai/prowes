@@ -253,6 +253,7 @@ def test_chunked_request_too_large(
     storage: Path,
     queued: list[dict[str, Any]],
     remote_wes: list[dict[str, str]],
+    token: str,
 ) -> None:
     """Chunked requests (without declared size) over the limit get `413`."""
     client = client_with("server:\n  max_content_length: 2048\n")
@@ -264,6 +265,9 @@ def test_chunked_request_too_large(
         f"{BASE_PATH}/runs",
         input_stream=BytesIO(_multipart(fields)),
         headers={
+            # authenticated: FOCA refuses requests without a valid token
+            # (`401`) before it reads their body
+            "Authorization": f"Bearer {token}",
             "Content-Type": f"multipart/form-data; boundary={BOUNDARY}",
             "Transfer-Encoding": "chunked",
         },

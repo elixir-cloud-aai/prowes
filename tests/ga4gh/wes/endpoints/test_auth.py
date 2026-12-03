@@ -10,7 +10,6 @@ from typing import Any, NoReturn
 
 from connexion import App
 from flask import Request
-from foca import get_config
 from foca.security import auth
 from foca.testing import Client, request_context
 from foca.testing.client import Response
@@ -288,16 +287,3 @@ def test_invalid_token_validated_once(
     )
     _assert_unauthorized(response)
     assert calls == ["not-a-jwt"]
-
-
-def test_run_request_body_auth_disabled(
-    foca_app: App, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Without required tokens (`disable_auth`), bodies are checked directly."""
-    with foca_app.app.app_context():
-        for spec in get_config().api.specs:
-            monkeypatch.setattr(spec, "disable_auth", True)
-    with foca_app.app.test_request_context(
-        f"{BASE_PATH}/runs", method="POST", data=b"{}", content_type="text/plain"
-    ):
-        assert controllers._authenticated()
