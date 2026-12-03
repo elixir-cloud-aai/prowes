@@ -440,6 +440,8 @@ jobs:
           kubectl describe pods -n conquest || true
           kubectl logs -n conquest --all-containers --prefix \
             -l app.kubernetes.io/name=conquest --tail=200 || true
+          kubectl logs -n conquest --all-containers --prefix \
+            -l conquest.io/managed=conquest --tail=200 || true
 
   # On pushes that publish (`PUBLISH`), builds the image once and pushes it
   # by digest only (untagged, with SBOM and provenance attestations,

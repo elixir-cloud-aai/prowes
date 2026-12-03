@@ -52,14 +52,21 @@ create() {
   id="$(jq -r .run_id "${body}")"
 }
 
-# The Kubernetes Jobs of a run at Conquest that still run (its runner and
-# its tasks); Conquest names them after the run's and tasks' identifiers
-active_jobs() {
+# The Pods of a run at Conquest (its runner and its tasks, which carry the
+# run's identifier as label `conquest.io/run-id`) in a phase, as
+# `<job type> <name>` lines (`runner` for the runner)
+run_pods() {
   local remote
   remote="$(backend_id "$1")" || return 1
-  kubectl -n conquest get pods --no-headers \
-    --field-selector status.phase!=Succeeded,status.phase!=Failed 2> /dev/null \
-    | awk -v run="${remote}" '$1 ~ "^conquest-runner-" run' || true
+  kubectl -n conquest get pods -l "conquest.io/run-id=${remote}" \
+    --field-selector "$2" --no-headers \
+    -o custom-columns='TYPE:.metadata.labels.conquest\.io/job-type,NAME:.metadata.name' \
+    2> /dev/null || true
+}
+
+# The Pods of a run that haven't ended
+active_pods() {
+  run_pods "$1" status.phase!=Succeeded,status.phase!=Failed
 }
 
 echo "Conquest: service info"
@@ -109,13 +116,15 @@ echo "proWES: a run that is canceled while it runs"
 create sleep/Snakefile '{"seconds": 600}'
 running="${id}"
 await_state "${running}" RUNNING
-# Cancel once the runner runs, so that the test shows that Conquest stops it
+# Cancel once the task of the run (the sleep, a Pod of Conquest's TES)
+# runs, so that the test shows that Conquest stops the runner and the task
 for _ in $(seq "${final_wait}"); do
-  [ -n "$(active_jobs "${running}")" ] && break
+  run_pods "${running}" status.phase=Running | grep -qv '^runner ' && break
   sleep 1
 done
-if [ -z "$(active_jobs "${running}")" ]; then
-  echo "::error::the runner of run ${running} doesn't run at Conquest"
+if ! run_pods "${running}" status.phase=Running | grep -qv '^runner '; then
+  echo "::error::the task of run ${running} doesn't run at Conquest"
+  run_pods "${running}" status.phase!=Succeeded
   exit 1
 fi
 check POST "/runs/${running}/cancel" 200 ".run_id == \"${running}\""
@@ -123,11 +132,12 @@ await_state "${running}" CANCELED
 [ "$(backend_state "${running}")" = CANCELED ] \
   || { echo "::error::run ${running} isn't canceled at Conquest"; exit 1; }
 for _ in $(seq 120); do
-  [ -z "$(active_jobs "${running}")" ] && break
+  [ -z "$(active_pods "${running}")" ] && break
   sleep 1
 done
-if [ -n "$(active_jobs "${running}")" ]; then
-  echo "::error::the runner of run ${running} still runs at Conquest"
+if [ -n "$(active_pods "${running}")" ]; then
+  echo "::error::Pods of run ${running} still run at Conquest"
+  active_pods "${running}"
   exit 1
 fi
 running=""

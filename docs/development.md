@@ -417,11 +417,13 @@ node; proWES, its worker and the fake WES join kind's Docker network
 (`kind`) to reach it. The test creates runs of the Snakefiles of the
 WESkit test: one that completes (its run log, its task at Conquest and
 the run list), one that fails (`EXECUTOR_ERROR`), and one that is canceled
-while it runs (also at Conquest, whose runner must be gone). Run it from
-the repository root, with kind, kubectl and helm:
+while it runs (also at Conquest, whose runner and task must be gone). Run
+it from the repository root, with kind, kubectl and helm, and a kubeconfig
+of its own outside the repository (so that the cluster's credentials can't
+be committed):
 
 ```bash
-export KUBECONFIG="${PWD}/.kubeconfig"
+export KUBECONFIG="${TMPDIR:-/tmp}/prowes-conquest.kubeconfig"
 kind create cluster --name prowes-conquest
 tests/integration/conquest/setup.sh
 export COMPOSE_FILE=docker-compose.yaml:tests/smoke/compose.yaml:tests/integration/conquest/compose.yaml
@@ -515,6 +517,8 @@ made by hand instead:
 - Conquest of the integration test: the commit of its chart and the
   digests of its images, and the images of PostgreSQL and versitygw (see
   [Conquest](#conquest)).
+- The versions of Helm and kind (`version` of their actions) in the jobs
+  `chart`, `chart-install` and `integration`, which must stay the same.
 - uv's pin in `.readthedocs.yaml`, which must be the version that `uv.lock`
   locks (`tests/test_readthedocs.py` fails otherwise).
 

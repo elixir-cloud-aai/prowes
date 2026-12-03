@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Sets up Conquest for the integration test against Conquest (`check.sh` of
 # this directory) on the current Kubernetes cluster, a kind cluster
-# (`KIND_CLUSTER`, default `prowes-conquest`): applies `cluster.yaml`
-# (namespace `conquest`, PostgreSQL, an S3 server and their Secrets), then
-# installs Conquest's Helm chart from its commit `CONQUEST_COMMIT` (Conquest
+# (`prowes-conquest`; it refuses other contexts):
+# applies `cluster.yaml` (namespace `conquest`, PostgreSQL, an S3 server
+# and their Secrets), then installs Conquest's Helm chart from its commit `CONQUEST_COMMIT` (Conquest
 # publishes no chart; the images of `values.yaml` are of the same commit),
-# and serves Conquest's API at the node port `NODE_PORT` (default 30080) of
+# and serves Conquest's API at the node port 30080 of
 # the cluster's node, where proWES reaches it (`compose.yaml`).
 #
 # Run it from the repository root, with `KUBECONFIG` set to the cluster's;
@@ -16,8 +16,18 @@ set -euo pipefail
 # The commit of Conquest's chart and images (`values.yaml`); update both
 # together
 CONQUEST_COMMIT=3147d100e4fb6a24b26e998337d97172cdbddcc0
-NODE_PORT="${NODE_PORT:-30080}"
+# The cluster and the node port of Conquest's API, which `config.yaml`,
+# `check.sh` and the CI job name too
+CLUSTER=prowes-conquest
+NODE_PORT=30080
 here="$(dirname "$0")"
+
+# Only on the kind cluster: the script installs into the current context
+context="$(kubectl config current-context)"
+if [ "${context}" != "kind-${CLUSTER}" ]; then
+  echo "The current context is ${context}, not kind-${CLUSTER}" >&2
+  exit 1
+fi
 
 kubectl apply -f "${here}/cluster.yaml"
 kubectl -n conquest rollout status deployment/postgres --timeout 300s
