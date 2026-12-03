@@ -91,7 +91,8 @@ services:
 
   # The run directories of WESkit (`WESKIT_DATA`), in a volume of their own,
   # which belongs to root when it is created: owned by the user of WESkit's
-  # image
+  # image, which `weskit` and `weskit-worker` build (so start the services
+  # with `up --build`)
   weskit-data:
     image: prowes-integration-weskit:1.0.0
     pull_policy: never

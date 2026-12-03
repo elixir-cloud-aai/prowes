@@ -441,7 +441,8 @@ opens pull requests labelled `type: dependencies` once a month, to `dev`,
 grouped per ecosystem: Python dependencies (`pyproject.toml` and `uv.lock`),
 GitHub Actions, the images of the `Dockerfile`, the service images of Docker
 Compose (MongoDB, RabbitMQ, Flower, and Sapporo and WESkit's Redis of the
-integration tests) and the pre-commit hook revisions. Some updates are made by hand instead:
+integration tests) and the pre-commit hook revisions. Some updates are
+made by hand instead:
 
 - FOCA, in `pyproject.toml` and `uv.lock` together with the FOCA base image
   (the image build fails unless the base image has the locked FOCA); run

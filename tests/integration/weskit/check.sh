@@ -4,10 +4,10 @@
 # top of the smoke test's override): runs of the Snakemake workflows of
 # `workflows/` that complete and fail, and one that WESkit can't cancel,
 # with their states, run logs and the run list as clients see them, and the
-# states that WESkit reports for them. Requests carry an access token of the smoke test's fake
-# identity provider. It also reports the WES version of WESkit's service
-# info (to the job summary in CI). The functions it shares with the other
-# integration tests are in `../lib.sh`.
+# states that WESkit reports for them. Requests carry an access token of
+# the smoke test's fake identity provider. It also reports the WES version
+# of WESkit's service info (to the job summary in CI). The functions it
+# shares with the other integration tests are in `../lib.sh`.
 #
 # Run it from the repository root, with the base URL of proWES's WES API as
 # argument (default `http://localhost:8090/ga4gh/wes/v1`), after starting
@@ -86,12 +86,15 @@ check GET "/runs/${failed}" 200 '.state == "EXECUTOR_ERROR" and .run_log.exit_co
 
 # WESkit 1.0.0 doesn't cancel runs (`500`, `NotImplementedError` of its
 # `Manager.cancel()`): proWES passes the error on, and the run goes on, at
-# WESkit and in proWES, until it completes
+# WESkit and in proWES, until it completes. `on_exit` can't cancel it
+# either if the test fails: the sleep of a minute (long enough for the
+# checks while it runs) bounds how long it runs on
 echo "proWES: a run that WESkit can't cancel"
-create sleep/Snakefile '{"seconds": 15}'
+create sleep/Snakefile '{"seconds": 60}'
 running="${id}"
 await_state "${running}" RUNNING
-check POST "/runs/${running}/cancel" 500 '.status == 500'
+check POST "/runs/${running}/cancel" 500 \
+  '.status == 500 and .detail == "The remote WES service answered with an error."'
 check GET "/runs/${running}/status" 200 '.state == "RUNNING"'
 [ "$(backend_state "${running}")" = RUNNING ] \
   || { echo "::error::run ${running} isn't running at WESkit"; exit 1; }

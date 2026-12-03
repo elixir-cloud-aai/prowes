@@ -14,8 +14,9 @@
 # token of requests in `${token}` (sent to curl on its standard input, so
 # that it doesn't show up in the process list) and the run that is canceled
 # while it runs, once created, in `${running}`: on failure, `on_exit`
-# cancels it (best effort), so that it doesn't keep running into the next
-# test run, and shows the logs of the services.
+# cancels it (best effort, where the backend cancels runs), so that it
+# doesn't keep running into the next test run, and shows the logs of the
+# services.
 
 body="$(mktemp)"
 token=""
