@@ -12,7 +12,12 @@ repos:
       - id: check-yaml
         # Helm templates are not valid YAML before rendering; `mkdocs.yml`
         # uses MkDocs' `!ENV` tag (the docs build checks it)
-        exclude: ^(deployment/templates/|mkdocs\.yml$)
+        exclude: ^(deployment/templates/|mkdocs\.yml$|tests/integration/conquest/cluster\.yaml$)
+      # Kubernetes manifests with several documents
+      - id: check-yaml
+        name: check yaml (multiple documents)
+        args: [--allow-multiple-documents]
+        files: ^tests/integration/conquest/cluster\.yaml$
       # Vendored GA4GH specifications are kept as published
       - id: end-of-file-fixer
         exclude: ^pro_wes/api/[0-9]

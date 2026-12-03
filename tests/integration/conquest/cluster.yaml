@@ -1,0 +1,137 @@
+# What Conquest needs on the kind cluster of the integration test against
+# Conquest (`setup.sh` of this directory), in its namespace `conquest`: a
+# PostgreSQL (its database) and an S3 server (versitygw on a directory, its
+# object store, with the bucket `conquest`), and the Secrets with their
+# settings that Conquest's chart reads (`conquest-db-secret`,
+# `storage-secrets`). The credentials are fixed test values of this
+# throwaway cluster, not secrets: nothing outside the cluster can reach
+# either service.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: conquest
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: conquest-db-secret
+  namespace: conquest
+stringData:
+  host: postgres
+  port: "5432"
+  username: conquest
+  password: integration-test
+  dbname: conquest
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: storage-secrets
+  namespace: conquest
+stringData:
+  AWS_ACCESS_KEY_ID: integration
+  AWS_SECRET_ACCESS_KEY: integration-test
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres
+  namespace: conquest
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+    spec:
+      containers:
+        - name: postgres
+          image: docker.io/library/postgres:17.12-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+          env:
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef: {name: conquest-db-secret, key: username}
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: conquest-db-secret, key: password}
+            - name: POSTGRES_DB
+              valueFrom:
+                secretKeyRef: {name: conquest-db-secret, key: dbname}
+          ports:
+            - containerPort: 5432
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "conquest", "-d", "conquest"]
+            periodSeconds: 2
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: conquest
+spec:
+  selector:
+    app: postgres
+  ports:
+    - port: 5432
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: s3
+  namespace: conquest
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: s3
+  template:
+    metadata:
+      labels:
+        app: s3
+    spec:
+      # The bucket is a directory of versitygw's POSIX backend
+      initContainers:
+        - name: bucket
+          image: docker.io/versity/versitygw:v1.11.0@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5
+          command: ["mkdir", "-p", "/data/conquest"]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      containers:
+        - name: versitygw
+          image: docker.io/versity/versitygw:v1.11.0@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5
+          args: ["--port", ":7070", "posix", "/data"]
+          env:
+            - name: ROOT_ACCESS_KEY
+              valueFrom:
+                secretKeyRef: {name: storage-secrets, key: AWS_ACCESS_KEY_ID}
+            - name: ROOT_SECRET_KEY
+              valueFrom:
+                secretKeyRef: {name: storage-secrets, key: AWS_SECRET_ACCESS_KEY}
+          ports:
+            - containerPort: 7070
+          readinessProbe:
+            tcpSocket:
+              port: 7070
+            periodSeconds: 2
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: s3
+  namespace: conquest
+spec:
+  selector:
+    app: s3
+  ports:
+    - port: 7070
