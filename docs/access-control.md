@@ -68,13 +68,13 @@ the token's issuer as `<namespace>|<subject>`, so that equal subjects of
 different issuers are different owners. The namespace is the issuer itself
 (e.g., `https://login.example.org/oidc/|alice`), also if only one issuer is
 trusted, so that owners stay the same when another issuer is trusted later
-(and when proWES moves to FOCA 0.23, which namespaces subjects by default
-the same way). Set `namespace` of an issuer (entries of
+(as FOCA namespaces subjects). Set `namespace` of an issuer (entries of
 `security.auth.issuers` as `{issuer: <url>, namespace: <name>}`) for a
 shorter one, or an empty one to keep its subjects bare; changing it later
 orphans the runs stored so far. Namespaces must differ between issuers and
-must not contain `|` (FOCA refuses such settings on startup); subjects of
-an issuer whose URL contains `|` can't own runs.
+must not contain `|` (FOCA refuses such settings on startup), and neither
+must issuers without `namespace`, which are the namespace of their
+subjects: set a `namespace` for an issuer whose URL contains `|`.
 Owners are stored with each run (`user_id`) and taken from the token only,
 never from the request.
 

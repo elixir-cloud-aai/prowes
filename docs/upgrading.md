@@ -3,9 +3,9 @@
 Changes to existing deployments and data, per version. Upgrade one version
 at a time and read all sections between your version and the target.
 
-## To version 0.20.0 (FOCA 0.22)
+## To version 0.20.0 (FOCA 0.23)
 
-proWES 0.20.0 upgrades FOCA from 0.12 to 0.22. Operators need to check the
+proWES 0.20.0 upgrades FOCA from 0.12 to 0.23. Operators need to check the
 following.
 
 ### Authentication (breaking)
@@ -193,7 +193,9 @@ remove the credentials instead), as are `tags` and
 `workflow_engine_parameters` with values other than strings, and runs with
 `tags` larger than 16 KiB of JSON text (`custom.post_runs.max_tags_size`;
 before: up to the 500 kB of a form field). Raise the limits for clients
-that send larger runs, also at the reverse proxy in front of proWES.
+that send larger runs, also at the reverse proxy in front of proWES. Requests
+without a valid token get `401 Unauthorized` before their body is read,
+also if it is larger than the limit.
 
 ### Run lists (breaking)
 

@@ -9,6 +9,7 @@ from foca import get_config
 from foca.models.config import AuthConfig, IssuerConfig
 from foca.testing import request_context
 from foca.testing.issuer import Issuer
+from pydantic import ValidationError
 import pytest
 
 from pro_wes.exceptions import Forbidden
@@ -58,14 +59,17 @@ def test_owner_of_bare_subject_with_separator() -> None:
     assert owner_of(subject="ls|alice", issuer=ISSUER, conf=conf) is None
 
 
-def test_owner_of_namespace_with_separator() -> None:
-    """Issuers with `|` in their namespace could collide with others: no owner.
+def test_namespace_with_separator_refused() -> None:
+    """Issuers with `|` can't be the namespace of their subjects.
 
-    FOCA 0.22 refuses `|` in `namespace`, but not in issuers, which are the
-    namespace by default.
+    FOCA refuses them (and `|` in `namespace`) since 0.23, so that owners of
+    different issuers can't collide; such issuers need a `namespace`.
     """
     issuer = "https://login.example.org/|x"
-    assert owner_of(subject="alice", issuer=issuer, conf=_conf(issuer)) is None
+    with pytest.raises(ValidationError, match="cannot be the namespace"):
+        _conf(issuer)
+    conf = _conf(IssuerConfig(issuer=issuer, namespace="x"))
+    assert owner_of(subject="alice", issuer=issuer, conf=conf) == "x|alice"
 
 
 def test_owner_of_namespaced_subject_with_separator() -> None:
