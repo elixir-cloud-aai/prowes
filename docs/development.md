@@ -362,10 +362,10 @@ docker compose down --volumes
 WESkit publishes no images of its releases (its registry has images of
 2023 and older), so Compose builds WESkit 1.0.0 from the commit of its tag
 `v1.0.0` (`a95ec25`), on WESkit's base image, pinned by digest, which holds
-its Conda environment with Snakemake 9.16.3 and Nextflow 25.04.3 (which
-runs offline); WESkit's own CI builds its image the same way. Dependabot
-updates neither: to move to another WESkit
-release, set the commit of its tag in the `build` context of
+its Conda environment with Snakemake 9.16.3 and Nextflow 25.04.3 (whose
+framework the image holds, so it runs offline); WESkit's own CI builds its
+image the same way. Dependabot updates neither: to move to another
+WESkit release, set the commit of its tag in the `build` context of
 `tests/integration/weskit/compose.yaml`, and the digest of the base image
 that WESkit's CI uses for it
 (`registry.gitlab.com/one-touch-pipeline/weskit/api/base`, tag `master`).

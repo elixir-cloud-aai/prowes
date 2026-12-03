@@ -30,9 +30,9 @@ backend_api=http://weskit:5000/ga4gh/wes/v1
 source "$(dirname "$0")/../lib.sh"
 
 # The workflow types of the runs: type, version (WESkit takes the version
-# of the engine in its image as the version of the workflow type) and the
-# file of each workflow of `workflows/<workflow>/`
-workflow_types=("SMK 9.16.3 Snakefile" "NFL 25.04.3 main.nf")
+# of the engine in its image as the version of the workflow type), the file
+# of each workflow of `workflows/<workflow>/` and the engine's command
+workflow_types=("SMK 9.16.3 Snakefile snakemake" "NFL 25.04.3 main.nf nextflow")
 
 # Create a run of a workflow of `workflows/` (relative to WESkit's
 # directory of installed workflows, `WESKIT_WORKFLOWS`: WESkit takes no
@@ -63,7 +63,7 @@ report_versions
 get_token
 
 for entry in "${workflow_types[@]}"; do
-  read -r type version file <<< "${entry}"
+  read -r type version file engine <<< "${entry}"
 
   # The output file is in the run directory at WESkit, which lists it in
   # the run's outputs (as a list of paths, not an object as WES has them,
@@ -80,7 +80,8 @@ for entry in "${workflow_types[@]}"; do
     and .request.workflow_url == \"hello/${file}\"
     and .request.workflow_type == \"${type}\"
     and .request.workflow_params.message == \"${message}\"
-    and .run_log.exit_code == 0"
+    and .run_log.exit_code == 0
+    and (.run_log.cmd | index(\"${engine}\") != null)"
   [ "$(backend_state "${done_id}")" = COMPLETE ] \
     || { echo "::error::run ${done_id} isn't complete at WESkit"; exit 1; }
   remote="$(backend_id "${done_id}")"
