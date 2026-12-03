@@ -82,8 +82,7 @@ Callers list their own runs only (`GET /runs`), and only they read, query
 the status of and cancel a run (`GET /runs/{run_id}`, `GET
 /runs/{run_id}/status`, `POST /runs/{run_id}/cancel`); requests for runs of
 others get `403 Forbidden`. Tokens without a subject claim are invalid
-(`401`); tokens whose subject can't own runs (an empty one, a bare one
-containing `|`, or one of an issuer with `|`) get `403 Forbidden`. Runs stored without
-owner (e.g., before authentication was switched on) can't be read by
-anyone. Roles, admins and sharing runs follow with access control
+(`401`); tokens whose subject can't own runs (an empty one, or a bare one
+containing `|`) get `403 Forbidden`. Runs stored without owner (e.g.,
+before authentication was switched on) can't be read by anyone. Roles, admins and sharing runs follow with access control
 ([#48](https://github.com/elixir-cloud-aai/prowes/issues/48)).
