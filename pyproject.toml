@@ -113,7 +113,7 @@ dependencies = [
     "email-validator>=2.1.0,<3",
     # FOCA minors are bumped by hand, together with the base image in the
     # `Dockerfile` (`.github/dependabot.yml`)
-    "foca>=0.22.0,<0.23",
+    "foca>=0.23.0,<0.24",
     "gunicorn>=26.2.0,<28",
     "requests>=2.33.0,<3",
 ]

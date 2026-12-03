@@ -15,8 +15,6 @@ from typing import Any, NoReturn
 # handling of the request
 from connexion import request
 from flask import request as flask_request
-from foca import get_config
-from foca.security.auth import validate_token
 from foca.utils.logging import log_traffic
 
 from pro_wes.exceptions import (
@@ -255,18 +253,16 @@ def check_run_request_body() -> None:
     `pro_wes.app.init_app`), so before Connexion's validation, which fails
     with an `AttributeError` (`500`) on bodies that aren't forms. Decided by
     the headers only; the body isn't read. Other requests are left to the
-    operations, and so are run requests without a token where one is
-    required: Connexion refuses them with `401` before it reads the body, so
-    that clients learn about the body only once they are authenticated.
+    operations. Run requests without a valid token where one is required
+    never get here: FOCA refuses them with `401` before the hooks of the
+    app run, with their body unread, so that clients learn about the body
+    only once they are authenticated.
 
     Raises:
         pro_wes.exceptions.UnsupportedMediaType: The run request isn't a
             form (`415`), e.g., JSON, or has no media type.
         pro_wes.exceptions.MissingBoundary: The run request is
             `multipart/form-data` without a boundary (`400`).
-        werkzeug.exceptions.Unauthorized: The run request, which would be
-            refused, has an invalid token (`401`; as FOCA's validation
-            raises it, so that the token is validated once).
     """
     endpoint = flask_request.endpoint or ""
     if flask_request.method != "POST" or endpoint.rpartition(".")[2] != (
@@ -274,7 +270,7 @@ def check_run_request_body() -> None:
     ):
         return
     problem = _run_request_body_problem()
-    if problem is not None and _authenticated():
+    if problem is not None:
         raise problem
 
 
@@ -295,28 +291,3 @@ def _run_request_body_problem() -> Exception | None:
     ):
         return MissingBoundary()
     return None
-
-
-def _authenticated() -> bool:
-    """Tell whether the request passes Connexion's token validation.
-
-    Only called for run requests that are refused, so that the token of
-    other requests is validated once, by Connexion.
-
-    Returns:
-        `True` if no token is required (`disable_auth` of the API
-        specification) or the request has a valid bearer token (cf.
-        `foca.security.auth.validate_token`), `False` if it has no bearer
-        token (Connexion refuses it).
-
-    Raises:
-        werkzeug.exceptions.Unauthorized: The bearer token is invalid; the
-            error of FOCA's validation, as Connexion would answer it.
-    """
-    if all(spec.disable_auth for spec in get_config().api.specs):
-        return True
-    parts = flask_request.headers.get("Authorization", "").split(None, 1)
-    if len(parts) != 2 or parts[0].lower() != "bearer":
-        return False
-    validate_token(parts[1].strip())
-    return True
