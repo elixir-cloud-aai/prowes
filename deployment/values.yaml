@@ -37,9 +37,14 @@ config: {}
 #       audience:
 #         - my-portal-client-id
 #   # WES instances and service registries, in order; new runs go to the
-#   # first (see docs/configuration.md, WES instances)
+#   # first (see docs/configuration.md, WES instances). proWES authenticates
+#   # at them with tokens of its own client at `client_credentials` (the
+#   # default `auth`; client ID and secret in `prowes.extraEnv`, see
+#   # docs/deployment.md, WES instances), or `auth: basic` or `none`
 #   custom:
 #     wes:
+#       client_credentials:
+#         issuer: https://login.example.org/oidc/
 #       backends:
 #         - type: ga4gh-wes
 #           url: https://wes.example.org
@@ -99,7 +104,10 @@ prowes:
     maxUnavailable: null
   # Environment variables of the app's and the worker's containers
   # (Kubernetes `EnvVar`s), e.g., values from a Secret
-  # (`valueFrom.secretKeyRef`), which must not be in `config`. Rendering
+  # (`valueFrom.secretKeyRef`), which must not be in `config`, such as the
+  # client of proWES at its identity provider (`PROWES_CLIENT_ID`,
+  # `PROWES_CLIENT_SECRET`) and HTTP Basic credentials of WES instances
+  # (see docs/deployment.md, WES instances). Rendering
   # fails for the variables that the chart sets (`FOCA_CONFIG_OVERLAY`,
   # `GUNICORN_CMD_ARGS`, `MONGO_USERNAME`, `MONGO_PASSWORD`,
   # `CELERY_BROKER_URL`, `CELERY_RESULT_BACKEND`), for `MONGO_DBNAME`,

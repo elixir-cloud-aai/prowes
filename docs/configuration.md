@@ -83,12 +83,49 @@ Settings of a WES instance:
 | `id` | the normalized URL | Identifier; entries with the same identifier are rejected |
 | `url_schemes` | `[https]` | Allowed schemes of `url`; add `http` for local tests only |
 | `labels`, `location` | none | Labels and location, for plugins ([#121](https://github.com/elixir-cloud-aai/prowes/issues/121)); the label `wes.version` states the WES version (see [WES versions](#wes-versions)) |
-| `auth` | `none` | Credentials for the WES instance: only `none` for now; credentials per WES instance come with authentication ([#120](https://github.com/elixir-cloud-aai/prowes/issues/120)) |
+| `auth` | `client_credentials` | Credentials of proWES for the WES instance: `client_credentials` (a token of proWES's client), `basic` (HTTP Basic, with `basic`) or `none`; registry entries: `client_credentials` or `none`, for their WES instances (see [Credentials of WES instances](access-control.md#credentials-of-wes-instances)) |
+| `audience` | the URL | Audience of the tokens for the WES instance, with `custom.wes.client_credentials.audience_parameter` |
+| `basic` | none | `username_env` and `password_env`: the environment variables with the HTTP Basic credentials; needed with, and only with, `auth: basic` |
 
 URLs are normalized (e.g., lowercase host, without default port and trailing
 slashes). A URL listed twice is used once, at its first place. Unknown keys
-and invalid entries (e.g., `type: ga4gh-tes`, `auth: basic`) stop the app on
-startup.
+and invalid entries (e.g., `type: ga4gh-tes`, `auth: basic` without `basic`)
+stop the app on startup.
+
+proWES's client at its identity provider, for `auth: client_credentials`
+(the default), is set in `custom.wes.client_credentials`, with its ID and
+secret in the environment variables `PROWES_CLIENT_ID` and
+`PROWES_CLIENT_SECRET`; the app doesn't start without them while an entry
+uses it, e.g.:
+
+```yaml
+custom:
+  wes:
+    client_credentials:
+      # identity provider: its discovery document names the token endpoint
+      # (or set `token_endpoint` instead)
+      issuer: https://login.example.org/oidc/
+      # a token for each WES instance, for its audience (`resource` or
+      # `audience`; none by default: one token for all)
+      audience_parameter: resource
+    backends:
+      - type: ga4gh-wes
+        url: https://wes.example.org
+      # A WES instance that accepts no tokens of proWES (transitional)
+      - type: ga4gh-wes
+        url: https://wes.example.com
+        auth: basic
+        basic:
+          username_env: WES_EXAMPLE_USERNAME
+          password_env: WES_EXAMPLE_PASSWORD
+```
+
+Further settings of `custom.wes.client_credentials` (FOCA's
+`ClientCredentialsConfig`): `scope`, `auth_method` (`client_secret_basic`,
+the default, or `client_secret_post`), `refresh_before` (seconds before
+expiry to fetch a new token; 60), `timeout` (of token requests) and
+`url_schemes` (of the identity provider; `[https]`). See [Credentials of WES
+instances](access-control.md#credentials-of-wes-instances).
 
 WES instances at or below the public URL of proWES (`server.public_url`: its
 root URL, without the API path, e.g., `https://prowes.example.org`) are
@@ -116,8 +153,9 @@ Requests to WES instances go through FOCA's guarded HTTP client:
   cluster); discovered ones need public addresses, unless their registry
   entry has `allow_private_addresses`. Runs whose WES instance the backend
   list no longer yields (e.g., after it was removed, or while its registry
-  yields none, after `max_stale`) are tracked and canceled over `https` at
-  public addresses only; the worker decides this when it starts tracking a
+  yields none, after `max_stale`) get no requests, as proWES has no
+  credentials for it: tracking them fails (`SYSTEM_ERROR`), and canceling
+  them fails with `500`; the worker decides this when it starts tracking a
   run.
 - They don't follow redirects (a redirect fails the request, as if the WES
   instance were unavailable): set the URL that the WES API is served at.
@@ -132,9 +170,9 @@ Requests to WES instances go through FOCA's guarded HTTP client:
 - Proxy settings (`HTTPS_PROXY` and the like) and `.netrc` files of the
   environment are ignored.
 
-Run requests are sent as `multipart/form-data`, as the WES API specifies.
-proWES sends no credentials to WES instances yet (neither its own nor the
-client's), so they must accept runs without them.
+Run requests are sent as `multipart/form-data`, as the WES API specifies,
+with proWES's credentials for the WES instance (never the client's; see
+[Credentials of WES instances](access-control.md#credentials-of-wes-instances)).
 
 ### Discovery in a service registry
 
