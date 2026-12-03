@@ -364,3 +364,40 @@ def test_startup_warnings(
     assert any("auth: basic" in message for message in warnings)
     assert any("auth: none" in message for message in warnings)
     assert any("scheme 'http'" in message for message in warnings)
+
+
+@pytest.mark.parametrize("audience_parameter", [None, "audience"])
+@pytest.mark.usefixtures("client_env")
+def test_startup_warns_shared_token(
+    add_overlay: Callable[[str], None],
+    monkeypatch: pytest.MonkeyPatch,
+    audience_parameter: str | None,
+) -> None:
+    """Discovered WES instances that would share proWES's token are warned about.
+
+    Args:
+        add_overlay: Fixture that adds a config overlay.
+        monkeypatch: Monkeypatch fixture of the test.
+        audience_parameter: Audience parameter of proWES's client, if any.
+    """
+    warnings: list[str] = []
+    monkeypatch.setattr(
+        backends.logger,
+        "warning",
+        lambda message, *args: warnings.append(message % args),
+    )
+    client = (
+        ""
+        if audience_parameter is None
+        else f"      audience_parameter: {audience_parameter}\n"
+    )
+    add_overlay(
+        "server:\n  public_url: https://prowes.example.org\n"
+        + _overlay(
+            f"      - type: ga4gh-service-registry\n        url: {REGISTRY_URL}\n",
+            client=client,
+        )
+    )
+    init_app()
+    shared = [message for message in warnings if "same token" in message]
+    assert len(shared) == (1 if audience_parameter is None else 0)

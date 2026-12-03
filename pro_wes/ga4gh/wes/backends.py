@@ -24,6 +24,8 @@ names; or `none`. They are looked up for each request
 it tracks long runs.
 """
 
+import logging
+
 from foca import get_config, get_custom_config
 from foca.plugins import Backend
 from foca.plugins.backends import (
@@ -42,6 +44,8 @@ from pro_wes.config_models import (
     CustomConfig,
     WesServiceEntry,
 )
+
+logger = logging.getLogger(__name__)
 
 CLIENT_ID_ENV = "PROWES_CLIENT_ID"
 """Environment variable with the client ID of proWES at its identity
@@ -100,6 +104,19 @@ def check_backends() -> None:
         public_url=public_url,
         key="custom.wes.backends",
     )
+    shared = [
+        entry.url
+        for entry in wes.backends
+        if isinstance(entry, RegistryEntry) and entry.auth == "client_credentials"
+    ]
+    if shared and wes.client_credentials.audience_parameter is None:
+        logger.warning(
+            "WES instances discovered at registries %s get the same token as"
+            " all other WES instances, which they could replay there: set"
+            " `custom.wes.client_credentials.audience_parameter` for a token"
+            " per WES instance, if the identity provider supports it",
+            ", ".join(shared),
+        )
     if public_url is None:
         return
     for entry in wes.backends:

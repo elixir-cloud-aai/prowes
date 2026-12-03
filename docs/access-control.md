@@ -81,7 +81,12 @@ instances](configuration.md#wes-instances)):
 - `none`: no credentials, for WES instances that require none.
 
 WES instances discovered in a service registry get the credentials of their
-registry entry (`client_credentials` or `none`). The credentials are looked
+registry entry (`client_credentials` or `none`). Without
+`audience_parameter`, all WES instances get the same token, so each of them
+could replay it at the others: set `audience_parameter` (if the identity
+provider supports it) when WES instances aren't equally trusted, e.g.,
+with registry entries (proWES warns on startup otherwise), or give
+registry entries `auth: none`. The credentials are looked
 up for each request, from the entry of the WES instance in the current
 backend list: proWES sends no request (and no credentials) to WES instances
 that the list no longer yields, e.g., after their entry was removed;
@@ -97,7 +102,10 @@ identity provider (the Celery worker, which isn't checked on startup, then
 fails to track runs: set the variables for both); it warns about WES instances with `auth: basic` or
 `auth: none`, and about URLs with scheme `http`, over which credentials are
 sent unencrypted. A request without available credentials (e.g., the
-identity provider is unavailable) is not sent, and not tried again; see
+identity provider is unavailable while proWES has no valid token) is not
+sent, and not tried again: forwarding the run fails, and the worker counts
+a failed poll (runs fail after `custom.post_runs.polling_attempts` of them,
+e.g., during a longer outage of the identity provider); see
 [Failed requests to WES instances](operations.md#failed-requests-to-wes-instances).
 
 ## Run ownership

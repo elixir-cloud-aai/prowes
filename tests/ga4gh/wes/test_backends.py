@@ -516,4 +516,4 @@ def test_client_token_not_passed_on(
     headers = [call["headers"] for http in clients for call in http.calls]
     assert len(headers) == 2
     assert all(header["Authorization"] == "Bearer own-token" for header in headers)
-    assert "jwt" not in tracked[0]
+    assert tracked[0]["jwt"] is None

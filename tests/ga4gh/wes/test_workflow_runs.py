@@ -166,6 +166,7 @@ def test_post_run(
     assert queued == [
         {
             "kwargs": {
+                "jwt": None,
                 "remote_host": stored["wes_endpoint"]["host"],
                 "remote_base_path": "/ga4gh/wes/v1",
                 "remote_run_id": REMOTE_RUN_ID,

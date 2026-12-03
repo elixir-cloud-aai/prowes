@@ -493,6 +493,9 @@ class WorkflowRuns:
                 "remote_host": updated_document_stored.wes_endpoint.host,
                 "remote_base_path": updated_document_stored.wes_endpoint.base_path,
                 "remote_run_id": updated_document_stored.wes_endpoint.run_id,
+                # required by workers of earlier versions (e.g., in a rolling
+                # update); ignored, never a token
+                "jwt": None,
             },
             task_id=updated_document_stored.task_id,
             **options,
