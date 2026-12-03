@@ -16,16 +16,45 @@
 # while it runs, once created, in `${running}`: on failure, `on_exit`
 # cancels it (best effort, where the backend cancels runs), so that it
 # doesn't keep running into the next test run, and shows the logs of the
-# services.
+# services. A test that tags that run with the value `${running_tag}` of the
+# tag `${running_tag_name}` (set before it creates the run) lets `on_exit`
+# find the run when its creation failed after proWES accepted it.
 
 body="$(mktemp)"
 token=""
 running=""
+running_tag=""
+running_tag_name=integration_test_run
+
+# The identifiers of the runs of proWES (of the first 100) that aren't
+# finished and have the tag `${running_tag_name}` with the value `$1`
+tagged_runs() {
+  local run
+  for run in $(get_quietly "/runs?page_size=100" \
+      | jq -r '.runs[]? | select(.state | IN("COMPLETE", "EXECUTOR_ERROR",
+          "SYSTEM_ERROR", "CANCELED", "PREEMPTED") | not) | .run_id'); do
+    if get_quietly "/runs/${run}" \
+        | jq -e --arg name "${running_tag_name}" --arg value "$1" \
+          '.request.tags[$name] == $value' > /dev/null; then
+      echo "${run}"
+    fi
+  done
+}
+
+# Request a path of proWES with the access token (on curl's standard
+# input) and print the response body, without checks
+get_quietly() {
+  printf 'Authorization: Bearer %s\n' "${token}" \
+    | curl --silent --max-time 60 --header @- "${api}$1"
+}
 
 on_exit() {
   local status=$?
   rm -f "${body}"
   if [ "${status}" -ne 0 ]; then
+    if [ -z "${running}" ] && [ -n "${running_tag}" ]; then
+      running="$(tagged_runs "${running_tag}" | head -n 1)" || true
+    fi
     if [ -n "${running}" ]; then
       printf 'Authorization: Bearer %s\n' "${token}" \
         | curl --silent --output /dev/null --max-time 60 --header @- \

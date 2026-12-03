@@ -42,6 +42,8 @@ workflow_repository=https://github.com/elixir-cloud-aai/prowes
 WORKFLOW_REVISION=5f501d590d128aa2c0e081d85f81d57a3a932ca9
 # shellcheck source=tests/integration/lib.sh
 source "$(dirname "$0")/../lib.sh"
+# shellcheck source=tests/integration/conquest/kind.sh
+source "$(dirname "$0")/kind.sh"
 
 # The workflow types that the test runs at Conquest, one line each, with
 # these fields:
@@ -60,14 +62,22 @@ workflow_types=(
 )
 
 # Create a run of the workflow `$1` of the current workflow type with
-# parameters; the identifier is in `${id}`
+# parameters, tagged with `running_tag` (see `../lib.sh`); the identifier is
+# in `${id}`, and also in `${running}` if `$3` is `running` (set before the
+# function returns, so that `on_exit` cancels the run)
 create() {
   local path="${path_format//\{\}/"$1"}"
-  check POST /runs 200 '.run_id | length > 0' \
-    "workflow_params=$2" "workflow_type=${type}" \
-    "workflow_type_version=${version}" "workflow_url=${workflow_repository}" \
-    "workflow_engine_parameters={\"revision\": \"${WORKFLOW_REVISION}\", \"${engine_parameter}\": \"${path}\"}"
+  local fields=("workflow_params=$2" "workflow_type=${type}"
+    "workflow_type_version=${version}" "workflow_url=${workflow_repository}"
+    "workflow_engine_parameters={\"revision\": \"${WORKFLOW_REVISION}\", \"${engine_parameter}\": \"${path}\"}")
+  if [ -n "${running_tag}" ]; then
+    fields+=("tags={\"${running_tag_name}\": \"${running_tag}\"}")
+  fi
+  check POST /runs 200 '.run_id | length > 0' "${fields[@]}"
   id="$(jq -r .run_id "${body}")"
+  if [ "${3:-}" = running ]; then
+    running="${id}"
+  fi
 }
 
 # The content of an object of Conquest's S3 server (`s3://<bucket>/<key>`),
@@ -96,11 +106,7 @@ run_pods() {
 
 # Only on the kind cluster of `setup.sh`: the test reads Pods and files of
 # the current context's cluster
-context="$(kubectl config current-context)"
-if [ "${context}" != kind-prowes-conquest ]; then
-  echo "::error::the current context is ${context}, not kind-prowes-conquest"
-  exit 1
-fi
+require_kind_cluster
 
 echo "Conquest: service info"
 report_versions
@@ -161,17 +167,20 @@ for workflow_type in "${workflow_types[@]}"; do
     || { echo "::error::run ${failed} isn't failed at Conquest"; exit 1; }
 
   echo "proWES: a run that is canceled while it runs (${type})"
-  create sleep '{"seconds": 600}'
-  running="${id}"
+  # A tag of this run only: if the creation fails after proWES accepted the
+  # run (e.g., a lost response), `on_exit` finds the run by it and cancels it
+  running_tag="${type}-$(date +%s)-${RANDOM}${RANDOM}"
+  create sleep '{"seconds": 600}' running
   await_state "${running}" RUNNING
   # Cancel once the task of the run (the sleep, a Pod of Conquest's TES)
   # runs, so that the test shows that Conquest stops the runner and the task
+  # (a line of a task Pod: neither empty nor the runner's)
   for _ in $(seq "${final_wait}"); do
     pods="$(run_pods "${running}" status.phase=Running)"
-    grep -qv '^runner ' <<< "${pods}" && break
+    grep -qvE '^(runner |$)' <<< "${pods}" && break
     sleep 1
   done
-  if ! grep -qv '^runner ' <<< "${pods}"; then
+  if ! grep -qvE '^(runner |$)' <<< "${pods}"; then
     echo "::error::the task of run ${running} doesn't run at Conquest"
     run_pods "${running}"
     exit 1
@@ -193,6 +202,7 @@ for workflow_type in "${workflow_types[@]}"; do
     exit 1
   fi
   running=""
+  running_tag=""
   check GET '/runs?page_size=100' 200 \
     "any(.runs[]; .run_id == \"${failed}\" and .state == \"EXECUTOR_ERROR\")"
 done
