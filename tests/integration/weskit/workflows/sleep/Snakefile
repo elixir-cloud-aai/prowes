@@ -1,0 +1,7 @@
+# Sleeps for `seconds` of the run's `workflow_params` (WESkit passes them
+# to Snakemake as its config), for runs that are canceled while they run
+rule sleep:
+    params:
+        seconds=int(config["seconds"]),
+    shell:
+        "sleep {params.seconds}"

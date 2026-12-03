@@ -27,126 +27,11 @@ export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-prowes-integration}"
 final_wait="${FINAL_WAIT:-300}"
 # The workflows, as the engine containers fetch them (service `workflows`)
 workflows=http://workflows:8000
-body="$(mktemp)"
-token=""
-# The run that sleeps, once created: canceled on failure (best effort), so
-# that its engine container doesn't keep running into the next test run
-running=""
-on_exit() {
-  local status=$?
-  rm -f "${body}"
-  if [ "${status}" -ne 0 ]; then
-    if [ -n "${running}" ]; then
-      printf 'Authorization: Bearer %s\n' "${token}" \
-        | curl --silent --output /dev/null --max-time 60 --header @- \
-          -X POST "${api}/runs/${running}/cancel" || true
-    fi
-    echo "Integration test failed; logs of the services:"
-    docker compose logs --tail 100 || true
-  fi
-  exit "${status}"
-}
-trap on_exit EXIT
-
-# Run a command with a limit of 60 seconds where `timeout` exists
-limited() {
-  if command -v timeout > /dev/null; then
-    timeout 60 "$@"
-  else
-    "$@"
-  fi
-}
-
-# Request a path of Sapporo from the Compose network (it isn't published),
-# with an optional URL-encoded form (`<key>=<value>` arguments); prints the
-# status and the JSON body as `{"status": ..., "body": ...}`
-sapporo() {
-  limited docker compose exec -T fake-wes python -c '
-import json, sys, urllib.error, urllib.parse, urllib.request
-method, path, fields = sys.argv[1], sys.argv[2], sys.argv[3:]
-data = urllib.parse.urlencode([tuple(f.split("=", 1)) for f in fields]).encode() if fields else None
-request = urllib.request.Request("http://sapporo:1122" + path, data=data, method=method)
-try:
-    with urllib.request.urlopen(request, timeout=60) as response:
-        status, body = response.status, response.read()
-except urllib.error.HTTPError as error:
-    status, body = error.code, error.read()
-print(json.dumps({"status": status, "body": json.loads(body)}))
-' "$@"
-}
-
-# Request a path of proWES, with an optional form (curl `--form-string`
-# arguments); check the status and that the JSON response matches a jq
-# filter
-check() {
-  local method="$1" path="$2" status="$3" filter="$4" actual field
-  shift 4
-  local args=(--silent --show-error --max-time 60 --output "${body}"
-    --write-out '%{http_code}' -X "${method}"
-    --header 'Accept: application/json' --header @-)
-  for field in "$@"; do
-    args+=(--form-string "${field}")
-  done
-  actual="$(printf 'Authorization: Bearer %s\n' "${token}" \
-    | curl "${args[@]}" "${api}${path}")" \
-    || { echo "::error::${method} ${path}: request failed"; return 1; }
-  if [ "${actual}" != "${status}" ] \
-      || ! jq -e "${filter}" "${body}" > /dev/null; then
-    echo "::error::${method} ${path}: status ${actual}, expected ${status} and ${filter}"
-    cat "${body}"
-    return 1
-  fi
-}
-
-# Wait until a run has a state; fails at once if it ends in another one
-await_state() {
-  local state=""
-  for _ in $(seq "${final_wait}"); do
-    check GET "/runs/$1/status" 200 '.state != null'
-    state="$(jq -r .state "${body}")"
-    [ "${state}" = "$2" ] && return
-    case "${state}" in
-      COMPLETE | EXECUTOR_ERROR | SYSTEM_ERROR | CANCELED | PREEMPTED) break ;;
-    esac
-    sleep 1
-  done
-  echo "::error::run $1 is ${state}, not $2"
-  check GET "/runs/$1" 200 'true'
-  cat "${body}"
-  return 1
-}
-
-# Wait until the run log of a run matches a jq filter: the Celery worker
-# stores the final state before it fetches and stores the final run log
-await_log() {
-  for _ in $(seq "${final_wait}"); do
-    check GET "/runs/$1" 200 '.run_id != null'
-    jq -e "$2" "${body}" > /dev/null 2>&1 && return
-    sleep 1
-  done
-  echo "::error::run log of run $1 doesn't match $2"
-  cat "${body}"
-  return 1
-}
-
-# The identifier of a run of proWES at Sapporo, from proWES's database
-backend_id() {
-  local remote
-  remote="$(limited docker compose exec -T mongodb mongosh --quiet runStore \
-    --eval "print(db.runs.findOne({'run_log.run_id': '$1'}).wes_endpoint.run_id)")"
-  if [ -z "${remote}" ]; then
-    echo "::error::run $1 has no identifier at Sapporo" >&2
-    return 1
-  fi
-  echo "${remote}"
-}
-
-# The state of a run of proWES as Sapporo reports it
-backend_state() {
-  local remote
-  remote="$(backend_id "$1")" || return 1
-  sapporo GET "/runs/${remote}/status" | jq -r .body.state
-}
+backend_name=Sapporo
+# Its WES API is at its root
+backend_api=http://sapporo:1122
+# shellcheck source=tests/integration/lib.sh
+source "$(dirname "$0")/lib.sh"
 
 # The container of the workflow engine of a run of proWES at Sapporo (the
 # file `engine.cid` of its run directory, empty until the container is
@@ -176,18 +61,12 @@ create() {
 }
 
 echo "Sapporo: service info"
-info="$(sapporo GET /service-info)"
-jq -e '.status == 200 and .body.type.artifact == "wes"' <<< "${info}" > /dev/null
-summary="$(jq -r '.body | "Sapporo \(.version) reports WES version \(.type.version) (`type.version`), supported WES versions \(.supported_wes_versions | join(", ")) (`supported_wes_versions`)"' <<< "${info}")"
-echo "${summary}"
-if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-  echo "${summary}" >> "${GITHUB_STEP_SUMMARY}"
-fi
+report_versions
 
 # Sapporo rejects runs without workflow engine, so runs of proWES that
 # Sapporo accepts show that proWES forwards it
 echo "Sapporo: runs without workflow engine are rejected"
-rejected="$(sapporo POST /runs 'workflow_params={}' 'workflow_type=CWL' \
+rejected="$(backend POST /runs 'workflow_params={}' 'workflow_type=CWL' \
   'workflow_type_version=v1.0' "workflow_url=${workflows}/hello.cwl")"
 if ! jq -e '.status == 400 and (.body.msg | test("workflow_engine"))' \
     <<< "${rejected}" > /dev/null; then
@@ -196,7 +75,7 @@ if ! jq -e '.status == 400 and (.body.msg | test("workflow_engine"))' \
   exit 1
 fi
 
-token="$(limited docker compose exec -T fake-wes python /smoke/fake_wes.py token alice)"
+get_token
 
 # The output file is in the engine's standard output (cwltool's output
 # object, with the size of the message and its newline). Sapporo's outputs
