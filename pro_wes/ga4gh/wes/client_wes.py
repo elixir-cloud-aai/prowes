@@ -490,15 +490,26 @@ class WesClient:
             # the body isn't logged (it may be large)
             raise ValueError("invalid response: no run identifier") from None
 
-    @property
-    def listed(self) -> bool:
-        """Tell whether the backend list yields the WES instance.
+    def require_listed(self) -> tuple[Backend, ServiceEntry | RegistryEntry]:
+        """Get the backend and entry of the WES instance in the backend list.
+
+        As found when the client was created.
 
         Returns:
-            Whether it did when the client was created; requests to WES
-            instances that it doesn't yield are not sent (no credentials).
+            The backend and the entry that yields it.
+
+        Raises:
+            pro_wes.exceptions.EngineRequestNotSent: The backend list doesn't
+                yield the WES instance, so proWES has no credentials for it
+                (reason `no_credentials`).
         """
-        return self._found is not None
+        if self._found is None:
+            raise EngineRequestNotSent(
+                f"WES instance {self.host} is not in the backend list"
+                " (`custom.wes.backends`): no credentials",
+                reason=NO_CREDENTIALS,
+            )
+        return self._found
 
     def headers(
         self,
@@ -542,14 +553,9 @@ class WesClient:
             pro_wes.exceptions.EngineRequestNotSent: proWES has no
                 credentials for the WES instance (reason `no_credentials`).
         """
-        if self._found is None:
-            raise EngineRequestNotSent(
-                f"WES instance {self.host} is not in the backend list"
-                " (`custom.wes.backends`): no credentials",
-                reason=NO_CREDENTIALS,
-            )
+        found = self.require_listed()
         try:
-            return backend_credentials(*self._found)
+            return backend_credentials(*found)
         except CredentialsError as exc:
             # FOCA's messages name variables and endpoints, never secrets
             raise EngineRequestNotSent(

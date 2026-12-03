@@ -178,6 +178,7 @@ into the pods, with `REQUESTS_CA_BUNDLE` pointing to it (`prowes.extraEnv`;
 it replaces the public certificate authorities, so add those to the file if
 other WES instances need them; the image's system trust store isn't used);
 TLS verification can't be switched off.
+
 proWES authenticates at WES instances with its own credentials (see
 [Credentials of WES
 instances](access-control.md#credentials-of-wes-instances)): by default with
@@ -211,8 +212,9 @@ prowes:
           key: client-secret
 ```
 
-The app's and the worker's pods don't start without the variables that the
-entries need. Pods read the Secret when they start: restart them after
+`prowes.extraEnv` sets them in the app's and the worker's containers. The
+app's pods don't start without the variables that the entries need (the
+worker's start, but fail to track runs). Pods read the Secret when they start: restart them after
 changing it (`kubectl rollout restart`). For WES instances that require no
 credentials, set `auth: none` on their entries.
 

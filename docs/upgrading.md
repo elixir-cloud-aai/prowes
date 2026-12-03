@@ -86,7 +86,8 @@ instances](access-control.md#credentials-of-wes-instances)): set the
 identity provider in `custom.wes.client_credentials` and the client in the
 environment variables `PROWES_CLIENT_ID` and `PROWES_CLIENT_SECRET`, or set
 `auth: none` on entries of WES instances that require no credentials (as
-the former one above); the app doesn't start otherwise. The token of the
+the former one above); the app doesn't start otherwise (and the Celery
+worker can't track runs). The token of the
 client is no longer passed on, also not for runs stored before the upgrade
 (with authentication off, as in earlier versions, there was none to pass
 on). Runs whose WES instance is not in the backend list get no requests:

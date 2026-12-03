@@ -50,7 +50,14 @@ instances that are down, causes are the limits of the guarded HTTP client
 larger than `custom.wes.max_response_size` (logged as errors), timeouts,
 `http` URLs and private addresses where they aren't allowed, and
 certificates that `REQUESTS_CA_BUNDLE` or the public certificate
-authorities don't verify. The worker logs failed polls as warnings, with
+authorities don't verify. Requests without credentials of proWES for the
+WES instance aren't sent, and not tried again (reason `no_credentials`):
+when its token can't be fetched (e.g., the identity provider is
+unavailable or refuses the client; FOCA retries failed token requests only
+after a short pause), the environment variables of the credentials aren't
+set (e.g., in the worker), or the backend list doesn't yield the WES
+instance (see [Credentials of WES
+instances](access-control.md#credentials-of-wes-instances)). The worker logs failed polls as warnings, with
 the error: `EngineOutcomeUnknown` if the WES instance may have got the
 request, `EngineRequestNotSent` if it certainly didn't, each caused by the
 error of the guarded client that names the cause. After

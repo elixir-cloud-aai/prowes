@@ -91,9 +91,10 @@ shortly before they expire (`refresh_before`, 60 seconds by default). The
 service infos of WES instances, read to choose where runs go, are read
 without credentials.
 
-proWES refuses to start if the environment variables of the credentials it
-needs aren't set, or if `auth: client_credentials` is used without an
-identity provider; it warns about WES instances with `auth: basic` or
+The app refuses to start if the environment variables of the credentials
+it needs aren't set, or if `auth: client_credentials` is used without an
+identity provider (the Celery worker, which isn't checked on startup, then
+fails to track runs: set the variables for both); it warns about WES instances with `auth: basic` or
 `auth: none`, and about URLs with scheme `http`, over which credentials are
 sent unencrypted. A request without available credentials (e.g., the
 identity provider is unavailable) is not sent, and not tried again; see

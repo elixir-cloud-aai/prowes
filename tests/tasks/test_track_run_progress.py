@@ -236,6 +236,21 @@ def test_track_run_remote_system_error(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.usefixtures("run")
+def test_track_run_legacy_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tasks queued by earlier versions, with a client token, still run.
+
+    The token is ignored: the WES instance gets proWES's credentials.
+    """
+    _fake_remote(monkeypatch, [RunStatus(run_id=REMOTE_RUN_ID, state=State.COMPLETE)])
+    task__track_run_progress.push_request(id=TASK_ID)
+    try:
+        result = task__track_run_progress.run(**TASK_KWARGS, jwt="client-token")
+    finally:
+        task__track_run_progress.pop_request()
+    assert result == TASK_ID
+
+
+@pytest.mark.usefixtures("run")
 def test_track_run_unlisted_backend(monkeypatch: pytest.MonkeyPatch) -> None:
     """Runs of WES instances no longer listed fail, with nothing sent (#182).
 

@@ -17,7 +17,7 @@ from pro_wes.exceptions import (
     EngineUnavailable,
     WesEndpointProblem,
 )
-from pro_wes.ga4gh.wes.client_wes import NO_CREDENTIALS, WesClient
+from pro_wes.ga4gh.wes.client_wes import WesClient
 from pro_wes.ga4gh.wes.models import (
     DbDocument,
     Log,
@@ -47,6 +47,7 @@ def task__track_run_progress(
     remote_host: str,
     remote_base_path: str,
     remote_run_id: str,
+    jwt: str | None = None,  # tasks queued by earlier versions; ignored
 ) -> str:
     """Relay workflow run request to remote WES and track run progress.
 
@@ -69,6 +70,9 @@ def task__track_run_progress(
         remote_base_path: Override the default path suffix defined in the WES
             API specification, i.e., `/ga4gh/wes/v1`.
         remote_run_id: Workflow run identifier on remote WES service.
+        jwt: Ignored: the client's token is never passed on to WES instances
+            (kept for tasks queued by earlier versions, so that they still
+            run after an upgrade).
 
     Returns:
         Task identifier.
@@ -117,8 +121,10 @@ def task__track_run_progress(
             host=remote_host,
             base_path=remote_base_path,
         )
-        if not wes_client.listed:
+        try:
             # never the credentials of another WES instance
+            wes_client.require_listed()
+        except EngineRequestNotSent:
             logger.error(
                 "[%s] WES instance %s of the run is not in the backend list"
                 " (`custom.wes.backends`): the run can't be tracked without"
@@ -127,10 +133,7 @@ def task__track_run_progress(
                 remote_host,
             )
             db_client.set_system_error()
-            raise EngineRequestNotSent(
-                f"WES instance {remote_host} is not in the backend list",
-                reason=NO_CREDENTIALS,
-            )
+            raise
 
         wes_version = _stored_wes_version(db_client=db_client)
 

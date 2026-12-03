@@ -303,8 +303,9 @@ def test_headers_without_credentials() -> None:
 def test_headers_not_authenticated() -> None:
     """Clients that don't authenticate look no credentials up."""
     client = WesClient(host=HOST, authenticate=False)
-    assert not client.listed
     assert client.headers() == {"Accept": "application/json"}
+    with pytest.raises(EngineRequestNotSent):
+        client.require_listed()
 
 
 @pytest.mark.usefixtures("foca_app")
