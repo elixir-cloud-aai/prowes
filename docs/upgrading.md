@@ -92,6 +92,10 @@ client is no longer passed on, also not for runs stored before the upgrade
 (with authentication off, as in earlier versions, there was none to pass
 on). Runs whose WES instance is not in the backend list get no requests:
 keep the entries of WES instances with runs that are still tracked.
+Workers of earlier versions have no credentials for WES instances: upgrade
+the workers together with the app (e.g., stop the old workers before new
+app instances take runs), so that runs forwarded to WES instances that
+require credentials are tracked by new workers.
 
 ### WES versions
 

@@ -17,7 +17,7 @@ import pytest
 
 from pro_wes.app import init_app
 from pro_wes.exceptions import EngineRequestNotSent
-from pro_wes.ga4gh.wes import backends
+from pro_wes.ga4gh.wes import backends, client_wes
 from pro_wes.ga4gh.wes.client_wes import NO_CREDENTIALS, WesClient
 from pro_wes.ga4gh.wes.routing import read_service_info
 from tests.conftest import BACKEND_URL
@@ -226,6 +226,46 @@ def test_discovered(
         http = _send(url=DISCOVERED_URL)
     assert http.calls[0]["headers"]["Authorization"] == f"Bearer {OWN_TOKEN}"
     assert len(tokens) == 1
+
+
+@pytest.mark.usefixtures("client_env", "tokens")
+def test_removed_not_sent(
+    add_overlay: Callable[[str], None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WES instances removed from the list get no further requests.
+
+    Also from clients created before (e.g., of the worker, for long runs).
+    """
+    add_overlay(_overlay(_entry()))
+    app = init_app()
+    with app.app.app_context():
+        http = _send()
+        client = WesClient(host=BACKEND_URL)
+        client.http = http  # type: ignore[assignment]
+        monkeypatch.setattr(client_wes, "find_backend", lambda _host: None)
+        with pytest.raises(EngineRequestNotSent) as info:
+            client.get_run_status(run_id="RUN001")
+    assert info.value.reason == NO_CREDENTIALS
+    assert len(http.calls) == 1
+
+
+def test_discovered_none(
+    add_overlay: Callable[[str], None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Discovered WES instances of registry entries with `auth: none` get none."""
+    _registry(monkeypatch)
+    add_overlay(
+        "server:\n  public_url: https://prowes.example.org\n"
+        "custom:\n  wes:\n    backends:\n"
+        "      - type: ga4gh-service-registry\n"
+        f"        url: {REGISTRY_URL}\n"
+        "        auth: none\n"
+        "        allow_private_addresses: true\n"
+    )
+    app = init_app()
+    with app.app.app_context():
+        http = _send(url=DISCOVERED_URL)
+    assert "Authorization" not in http.calls[0]["headers"]
 
 
 @pytest.mark.usefixtures("foca_app")

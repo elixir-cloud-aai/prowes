@@ -493,7 +493,10 @@ class WesClient:
     def require_listed(self) -> tuple[Backend, ServiceEntry | RegistryEntry]:
         """Get the backend and entry of the WES instance in the backend list.
 
-        As found when the client was created.
+        Looked up again for each call, so that requests of long-lived
+        clients (e.g., of the worker) follow changes of the list: a WES
+        instance that it no longer yields gets no request, and one whose
+        entry changed gets the credentials of the new entry.
 
         Returns:
             The backend and the entry that yields it.
@@ -503,6 +506,7 @@ class WesClient:
                 yield the WES instance, so proWES has no credentials for it
                 (reason `no_credentials`).
         """
+        self._found = find_backend(self.host)
         if self._found is None:
             raise EngineRequestNotSent(
                 f"WES instance {self.host} is not in the backend list"
