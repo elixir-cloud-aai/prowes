@@ -129,11 +129,12 @@ def _registry_overlay(first: bool = True) -> str:
     )
 
 
-def test_wes_api_type_registered() -> None:
-    """The API type of WES is known to FOCA's backend lists."""
+def test_wes_api_type() -> None:
+    """The API type of WES is FOCA's, at the path of the specification."""
     api_type = API_TYPES[WES_API]
     assert (api_type.group, api_type.artifact) == ("org.ga4gh", "wes")
-    assert api_type.path == DEFAULT_API_PATH
+    assert api_type.entry_type == "ga4gh-wes"
+    assert DEFAULT_API_PATH == api_type.path == "/ga4gh/wes/v1"
 
 
 def test_config_defaults() -> None:
@@ -200,6 +201,11 @@ def test_config_api_path_invalid(api_path: str) -> None:
         # TES instances
         (
             [{"type": "ga4gh-tes", "url": "https://tes.example.org"}],
+            "type 'ga4gh-tes'.*'wes'",
+        ),
+        # other types
+        (
+            [{"type": "ga4gh-drs", "url": "https://drs.example.org"}],
             "does not match any of the expected tags",
         ),
         # user info, other schemes
@@ -318,6 +324,18 @@ def test_select_backend_first(add_overlay: Callable[[str], None]) -> None:
     app = init_app()
     with app.app.app_context():
         assert _selected() == ("https://first.example.org", "/api")
+
+
+def test_select_backend_api_at_url(add_overlay: Callable[[str], None]) -> None:
+    """WES instances with the API at their URL (`api_path: /`) get no path."""
+    add_overlay(
+        "custom:\n  wes:\n    backends:\n"
+        f"      - type: ga4gh-wes\n        url: {BACKEND_URL}\n"
+        "        api_path: /\n"
+    )
+    app = init_app()
+    with app.app.app_context():
+        assert _selected() == (BACKEND_URL, "")
 
 
 def test_select_backend_none(add_overlay: Callable[[str], None]) -> None:

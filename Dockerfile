@@ -3,7 +3,7 @@
 ## to install them; mounted into the steps that use it only, so that the
 ## image doesn't contain it. Pinned by digest;
 ## Dependabot updates the tag and digest together
-FROM ghcr.io/astral-sh/uv:0.13.9@sha256:d3b601f0c7b118bc1753febf7c41cc80981df678445e0254284eecf84db79a7d AS uv
+FROM ghcr.io/astral-sh/uv:0.13.12@sha256:9a080616fc96583cc7014041433121eec66b0e00d255a25b4d9ba81397716fbb AS uv
 
 ##### BASE IMAGE #####
 ## FOCA's image (Python 3.13, as in proTES; `requires-python` in
@@ -12,7 +12,7 @@ FROM ghcr.io/astral-sh/uv:0.13.9@sha256:d3b601f0c7b118bc1753febf7c41cc80981df678
 ## rebuilds (e.g., of a release) use the same base image; Dependabot updates
 ## the tag and digest together (`.github/dependabot.yml`). It runs as the
 ## non-root user 1000, with `/app` as working directory
-FROM elixircloud/foca:0.22.0-py3.13@sha256:bf02db1195d60940dd3b29e53ce4757854155e258f35199e28d778cbf6128f9a AS base
+FROM elixircloud/foca:0.23.0-py3.13@sha256:a3b53a07399a1e6c8d9ea192f6b6cd6b16db18d10cf10d29aa4cd4d2faec5057 AS base
 
 ##### BUILD #####
 ## Build the app's wheel, in a stage of its own, so that the image doesn't
@@ -100,7 +100,7 @@ RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv \
 ## its dependencies, installed above, and without an index and without
 ## network, so that nothing is downloaded; then uv checks that the installed
 ## packages (with those of the base image) meet each other's requirements, as
-## nothing was resolved. FOCA 0.22 keeps the modified API specifications in
+## nothing was resolved. FOCA keeps the modified API specifications in
 ## memory, so the app needs no writable package directory
 RUN --network=none --mount=from=build,source=/tmp/dist,target=/tmp/dist \
   --mount=from=uv,source=/uv,target=/usr/local/bin/uv \

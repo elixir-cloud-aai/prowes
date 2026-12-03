@@ -27,10 +27,12 @@ def owner_of(subject: str, issuer: str, conf: AuthConfig) -> str | None:
     that equal subjects of different issuers are different owners. The
     namespace is that of the issuer's entry in `security.auth.issuers`
     (`namespace`), by default the issuer itself, also if only one issuer is
-    trusted (as FOCA 0.23 does, so that owners stay the same after upgrading
-    FOCA, and when another issuer is trusted); issuers with an empty
+    trusted (as FOCA does, so that owners stay the same when another issuer
+    is trusted); issuers with an empty
     namespace keep their subjects bare (cf.
-    :py:class:`foca.models.config.IssuerConfig`).
+    :py:class:`foca.models.config.IssuerConfig`). Namespaces (and issuers
+    that are the namespace of their subjects) never contain `|`, as FOCA
+    refuses them.
 
     Args:
         subject: Subject, as issued (e.g., the `sub` claim).
@@ -38,16 +40,14 @@ def owner_of(subject: str, issuer: str, conf: AuthConfig) -> str | None:
         conf: Authentication settings.
 
     Returns:
-        The owner; `None` if the issuer is not trusted, its namespace (e.g.,
-        the issuer itself) contains `|`, or the subject is bare and contains
-        `|`, so that owners of different issuers could collide.
+        The owner; `None` if the issuer is not trusted, or the subject is
+        bare and contains `|`, so that owners of different issuers could
+        collide.
     """
     settings = conf.get_issuer_configs().get(issuer)
     if settings is None:
         return None
     namespace = issuer if settings.namespace is None else settings.namespace
-    if NAMESPACE_SEPARATOR in namespace:
-        return None
     if not namespace:
         return None if NAMESPACE_SEPARATOR in subject else subject
     return f"{namespace}{NAMESPACE_SEPARATOR}{subject}"

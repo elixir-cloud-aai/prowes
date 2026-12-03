@@ -1,7 +1,7 @@
 # Configuration
 
 proWES is configured with a [FOCA](https://foca.readthedocs.io/)
-configuration (FOCA 0.22; see [FOCA's configuration
+configuration (FOCA 0.23; see [FOCA's configuration
 reference](https://foca.readthedocs.io/en/latest/configuration/)):
 [`pro_wes/config.yaml`](https://github.com/elixir-cloud-aai/prowes/blob/dev/pro_wes/config.yaml),
 which is part of the image. The comments in the file describe each section;
@@ -107,7 +107,11 @@ Requests to WES instances go through FOCA's guarded HTTP client:
   the public certificate authorities, or with those of the file or directory
   that the environment variable `REQUESTS_CA_BUNDLE` names instead (e.g., a
   private certificate authority; then only these are trusted, so add the
-  public ones to the file if other WES instances need them).
+  public ones to the file if other WES instances need them). A bundle that
+  doesn't exist, can't be read or holds no certificate fails each request
+  before it is sent, as a TLS error (FOCA's `ca_bundle`), which is tried
+  again like other TLS errors (see [Retries](#retries)); verification is
+  never turned off.
 - Configured WES instances may have private addresses (e.g., in the same
   cluster); discovered ones need public addresses, unless their registry
   entry has `allow_private_addresses`. Runs whose WES instance the backend
@@ -222,8 +226,7 @@ long as another try can't make the WES instance do anything twice:
   also not after `502`, `503` and `504`, which gateways in front of a WES
   instance may send after it got the request.
 - Failures that another try wouldn't change are not tried again: hosts
-  without allowed addresses, invalid URLs, local errors (e.g., a CA bundle
-  that can't be read), redirects, responses larger
+  without allowed addresses, invalid URLs, redirects, responses larger
   than `custom.wes.max_response_size`, and other answers (e.g., `404` or
   `500`).
 
@@ -290,16 +293,18 @@ described below, as in proTES.
 Request bodies, with all workflow attachments, are limited to
 `server.max_content_length` bytes (default: 10485760, i.e., 10 MiB), by
 FOCA: larger requests, also chunked ones, are rejected with `413 Content Too
-Large` before they are parsed. A reverse proxy or ingress controller in front
-of proWES must allow bodies at least as large, or it rejects them first
+Large` before they are parsed. Requests without a valid token get `401
+Unauthorized` first, with their body unread, also if it is larger. A reverse
+proxy or ingress controller in front of proWES must allow bodies at least as
+large, or it rejects them first
 (e.g., ingress-nginx allows 1 MiB by default; the Helm chart sets its
 annotation `nginx.ingress.kubernetes.io/proxy-body-size` to 10 MiB, see
 [Body size and rate limits](deployment.md#body-size-and-rate-limits); for
 other proxies, see FOCA's [Helm chart
 guide](https://foca.readthedocs.io/en/latest/helm-chart/#exposing-the-app)).
 Each form field other than attachments (e.g., `workflow_params`) is also
-limited to 500 kB by Flask (`MAX_FORM_MEMORY_SIZE`, not configurable in
-proWES), with the same `413`.
+limited to 500 kB (FOCA's `server.max_form_memory_size`, Flask's
+`MAX_FORM_MEMORY_SIZE`), with the same `413`.
 
 ### Run requests
 

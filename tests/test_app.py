@@ -40,7 +40,7 @@ def test_init_app_refuses_unwritable_storage(app_env: None, storage_path: Path) 
 
 
 def test_config(foca_app: App) -> None:
-    """The configuration has FOCA 0.22's sections and the typed custom one."""
+    """The configuration has FOCA's sections and the typed custom one."""
     with foca_app.app.app_context():
         config = get_config()
         custom = get_custom_config(CustomConfig)
