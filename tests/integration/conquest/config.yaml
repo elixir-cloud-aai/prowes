@@ -9,14 +9,17 @@
 # backend here) is the identity provider whose access tokens proWES
 # requires, as in the smoke test (`../../smoke/config.yaml`); proWES has no
 # credentials for Conquest, which requires none (#182). proWES accepts the
-# workflow type of the test's workflows (Snakemake, `SMK`, at the version
-# of Snakemake that Conquest runs, as Conquest takes it)
+# workflow types of the test's workflows: Snakemake (`SMK`, at the version
+# of Snakemake that Conquest runs, as Conquest takes it) and WDL 1.0
 service_info:
   service:
     workflow_type_versions:
       SMK:
         workflow_type_version:
           - "9.17.3"
+      WDL:
+        workflow_type_version:
+          - "1.0"
 security:
   auth:
     issuers:

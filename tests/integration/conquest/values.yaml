@@ -3,8 +3,8 @@
 # of the chart's commit (`CONQUEST_COMMIT` of `setup.sh`), pinned by digest;
 # the database, the S3 server and the Secrets of `cluster.yaml`; runs in
 # emptyDir workspaces with task data staged through S3 (the chart's
-# default), with requests that fit a CI runner; Snakemake only (9.17.3,
-# its tasks on Conquest's own TES on the cluster), no federation
+# default), with requests that fit a CI runner; Snakemake (9.17.3) and
+# miniwdl, their tasks on Conquest's own TES on the cluster; no federation
 conquest:
   image:
     repository: docker.io/anurag1201/conquest

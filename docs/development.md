@@ -414,10 +414,13 @@ its `master` branch that `setup.sh` names (Conquest publishes no chart and
 no releases), with the images of that commit, pinned by digest
 (`values.yaml`). Conquest's API is served at a node port of the cluster's
 node; proWES, its worker and the fake WES join kind's Docker network
-(`kind`) to reach it. The test creates runs of the Snakefiles of the
-WESkit test: one that completes (its run log, its task at Conquest and
-the run list), one that fails (`EXECUTOR_ERROR`), and one that is canceled
-while it runs (also at Conquest, whose runner and task must be gone). Run
+(`kind`) to reach it. For each of the workflow types Snakemake (`SMK`,
+the Snakefiles of the WESkit test) and WDL (the workflows of
+`tests/integration/conquest/workflows/`), the test creates a run that
+completes (its run log, its task at Conquest, the run list and, for WDL,
+its output file), one that fails (`EXECUTOR_ERROR`), and one that is
+canceled while it runs (also at Conquest, whose runner and task Pods must
+be gone). Run
 it from the repository root, with kind, kubectl and helm, and a kubeconfig
 of its own outside the repository (so that the cluster's credentials can't
 be committed):
@@ -435,7 +438,9 @@ kind delete cluster --name prowes-conquest
 ```
 
 The first run pulls Conquest's Snakemake runner and task images (about
-900 MB each), which takes a few minutes. Dependabot updates none of
+900 MB each) and its WDL runner image, which takes a few minutes; the WDL
+tasks run in a Debian image pinned by digest in the workflows (miniwdl
+runs task commands with bash). Dependabot updates none of
 Conquest's images, nor PostgreSQL's and versitygw's in `cluster.yaml`: to
 move to another Conquest commit, set it in `setup.sh` and the digests of
 its `sha-<commit>` images in `values.yaml`.
@@ -444,11 +449,14 @@ Where Conquest differs from WES 1.1.0, the test accommodates it:
 
 - It runs workflows only from GitHub repositories
   (`https://github.com/<org>/<repo>`), which it clones, and checks out the
-  commit of the workflow engine parameter `revision`; `snakefile` names
-  the Snakefile in the repository. The test's runs name this repository
-  and a commit of its `dev` branch with the Snakefiles
-  (`WORKFLOW_REVISION` of `check.sh`): commits of pull requests, e.g., of
-  forks, aren't in a clone of the repository.
+  commit of the workflow engine parameter `revision`; `snakefile` (SMK)
+  or `main_workflow_path` (WDL) names the workflow file in the
+  repository. The test's runs name this repository and a commit of its
+  `dev` branch with the workflows (`WORKFLOW_REVISION` of `check.sh`):
+  commits of pull requests, e.g., of forks, aren't in a clone of the
+  repository. A change to the workflows therefore takes two pull requests:
+  one that changes them, and, once it's merged, one that moves
+  `WORKFLOW_REVISION` to its commit.
 - Its service info has none of the fields of the GA4GH service info (`id`,
   `name`, `type`, `organization`, `version`), only the WES fields; it
   reports `supported_wes_versions: ["1.1.0"]` but no `type.version`. Its
@@ -456,10 +464,19 @@ Where Conquest differs from WES 1.1.0, the test accommodates it:
   `wes.version: "1.1.0"` (see [WES versions](wes-versions.md)).
 - It takes the version of Snakemake as the version of the workflow type
   (`SMK`, `9.17.3`), which the config overlay adds to proWES's
-  `workflow_type_versions`.
-- Its run logs have no exit code and no outputs, and `stdout` is an `s3://`
-  URL of its object store; the test checks the exit code of the run's task
-  at Conquest (`GET /runs/{run_id}/tasks`).
+  `workflow_type_versions`, with WDL `1.0`.
+- Its run logs have no exit code, and `stdout` is an `s3://` URL of its
+  object store; the test checks the exit code of the run's task at
+  Conquest (`GET /runs/{run_id}/tasks`). Only WDL runs list outputs, as
+  `s3://` URLs; the test reads the WDL greeting from the S3 server.
+- Its Nextflow runs (`NFL`) aren't covered: Conquest's Nextflow runner
+  hands the repository to Nextflow (`nextflow run <repository> -r
+  <revision> -main-script <main_script>`), and Nextflow 24.10.4, which it
+  runs, refuses a repository without `main.nf` (or a `nextflow.config`
+  naming another main script) at its root, before it applies
+  `-main-script`. This repository has neither, so an `NFL` run of the
+  WESkit test's Nextflow scripts ends in `EXECUTOR_ERROR` before any task
+  runs (CONQUEST_ISSUE).
 
 ### WES implementations not covered
 
