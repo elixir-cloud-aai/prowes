@@ -1,10 +1,9 @@
 """Custom app config models."""
 
 from pathlib import Path
-import re
 from typing import Annotated, Any, Literal, Self
 
-from foca.plugins.backends import RegistryEntry, ServiceEntry
+from foca.plugins.backends import API_TYPES, BackendList, RegistryEntry, ServiceEntry
 from foca.utils.http import MAX_RESPONSE_SIZE
 from foca.utils.misc import generate_id
 from pydantic import (
@@ -19,9 +18,12 @@ from pydantic import (
 
 from pro_wes.ga4gh.wes.versions import SUPPORTED, WES_VERSION_LABEL, parse_supported
 
-DEFAULT_API_PATH = "/ga4gh/wes/v1"
+WES_API = "wes"
+"""API of the backends (cf. `foca.plugins.backends.API_TYPES`)."""
+
+DEFAULT_API_PATH = API_TYPES[WES_API].path
 """Path of the WES API, relative to the URL of a backend, as the WES
-specification has it; that of the API of proWES too."""
+specification has it (`/ga4gh/wes/v1`); that of the API of proWES too."""
 
 MAX_TIMEOUT = 86400
 """Maximum timeout of requests to WES instances, in seconds (a day); larger
@@ -30,66 +32,28 @@ values (and infinity) overflow the deadlines of FOCA's guarded client."""
 Timeout = Annotated[float, Field(gt=0, le=MAX_TIMEOUT, allow_inf_nan=False)]
 """Timeout of requests to WES instances, in seconds: positive and finite."""
 
-# Absolute paths of unreserved characters (RFC 3986, section 2.3)
-_API_PATH = re.compile(r"(?:/[A-Za-z0-9._~-]+)+")
-
 
 class WesServiceEntry(ServiceEntry):
     """WES instance of `custom.wes.backends` (`type: ga4gh-wes`).
 
     The backend entry of FOCA (:py:class:`foca.plugins.backends.ServiceEntry`),
-    whose types are those of TES instances only (FOCA 0.22), for WES
-    instances, with the API path. proWES doesn't authenticate at WES
-    instances yet (#120): `auth` must be `none`.
+    with its type, API path (by default that of the WES specification) and
+    their checks; the backend list (:py:class:`Wes`) refuses entries of other
+    types (e.g., `ga4gh-tes`). proWES doesn't authenticate at WES instances
+    yet (#182): `auth` must be `none`.
 
     Args:
-        type: Type of the entry (`ga4gh-wes`).
         auth: Credentials for the WES instance: none (`none`).
-        api_path: Path of the WES API, relative to `url`, for WES instances
-            that serve it elsewhere than the WES specification says; `/` if
-            it is at `url` itself.
         **data: Other fields of :py:class:`foca.plugins.backends.ServiceEntry`
-            (`url`, `url_schemes`, `id`, `labels`, `location`).
+            (`type`, `url`, `url_schemes`, `id`, `labels`, `location`,
+            `api_path`).
 
     Attributes:
-        type: Type of the entry.
         auth: Credentials for the WES instance.
-        api_path: Path of the WES API, relative to `url`, without trailing
-            slash (empty if it is at `url` itself).
     """
 
-    # Narrower than the fields of FOCA's entry (TES instances, credentials);
-    # the type is that of the API type of `pro_wes.ga4gh.wes.backends.WES_API`
-    type: Literal["ga4gh-wes"]  # type: ignore[assignment]
+    # Narrower than the credentials of FOCA's entry
     auth: Literal["none"] = "none"
-    api_path: str = DEFAULT_API_PATH
-
-    @field_validator("api_path")
-    @classmethod
-    def check_api_path(cls, value: str) -> str:
-        """Check the API path, and remove trailing slashes.
-
-        Args:
-            value: API path, as given.
-
-        Returns:
-            The API path.
-
-        Raises:
-            ValueError: The path is not absolute, has characters other than
-                unreserved ones (e.g., a query), or segments `.` or `..`.
-        """
-        if not value.startswith("/"):
-            raise ValueError("API path must be absolute")
-        path = value.removesuffix("/")
-        if path and (
-            not _API_PATH.fullmatch(path) or {".", ".."} & set(path.split("/"))
-        ):
-            raise ValueError(
-                "API path must have unreserved characters only, and no segments"
-                " `.` or `..`"
-            )
-        return path
 
 
 class WesRegistryEntry(RegistryEntry):
@@ -97,7 +61,7 @@ class WesRegistryEntry(RegistryEntry):
 
     The registry entry of FOCA (:py:class:`foca.plugins.backends.RegistryEntry`),
     whose verified WES instances are used, at the API path of the WES
-    specification. proWES doesn't authenticate at WES instances yet (#120):
+    specification. proWES doesn't authenticate at WES instances yet (#182):
     `auth` must be `none`.
 
     Args:
@@ -216,20 +180,18 @@ class Wes(BaseModel):
         return self
 
     @model_validator(mode="after")
-    def unique_ids(self) -> Self:
-        """Check that the identifiers of the entries are unique.
+    def valid_list(self) -> Self:
+        """Check the entries as FOCA's backend lists of WES instances do.
 
         Returns:
             The configuration.
 
         Raises:
-            ValueError: Two entries have the same identifier.
+            ValueError: An entry of a backend has the type of another API
+                (e.g., `ga4gh-tes`), or two entries have the same identifier
+                (cf. :py:class:`foca.plugins.backends.BackendList`).
         """
-        seen: set[str] = set()
-        for entry in self.backends:
-            if entry.id in seen:
-                raise ValueError(f"Backend entries with the same id: {entry.id}")
-            seen.add(entry.id)
+        BackendList(self.backends, api=WES_API)
         return self
 
 
