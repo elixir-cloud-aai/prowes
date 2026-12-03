@@ -53,20 +53,16 @@ create() {
 }
 
 # The Pods of a run at Conquest (its runner and its tasks, which carry the
-# run's identifier as label `conquest.io/run-id`) in a phase, as
-# `<job type> <name>` lines (`runner` for the runner)
+# run's identifier as label `conquest.io/run-id`), in any phase or in the
+# phases of the field selector `$2`, as `<job type> <name> <phase>` lines
+# (`runner` for the runner); fails if kubectl fails, so that an error never
+# reads as "no Pods"
 run_pods() {
   local remote
   remote="$(backend_id "$1")" || return 1
   kubectl -n conquest get pods -l "conquest.io/run-id=${remote}" \
-    --field-selector "$2" --no-headers \
-    -o custom-columns='TYPE:.metadata.labels.conquest\.io/job-type,NAME:.metadata.name' \
-    2> /dev/null || true
-}
-
-# The Pods of a run that haven't ended
-active_pods() {
-  run_pods "$1" status.phase!=Succeeded,status.phase!=Failed
+    ${2:+--field-selector "$2"} --no-headers \
+    -o custom-columns='TYPE:.metadata.labels.conquest\.io/job-type,NAME:.metadata.name,PHASE:.status.phase'
 }
 
 echo "Conquest: service info"
@@ -119,25 +115,29 @@ await_state "${running}" RUNNING
 # Cancel once the task of the run (the sleep, a Pod of Conquest's TES)
 # runs, so that the test shows that Conquest stops the runner and the task
 for _ in $(seq "${final_wait}"); do
-  run_pods "${running}" status.phase=Running | grep -qv '^runner ' && break
+  pods="$(run_pods "${running}" status.phase=Running)"
+  grep -qv '^runner ' <<< "${pods}" && break
   sleep 1
 done
-if ! run_pods "${running}" status.phase=Running | grep -qv '^runner '; then
+if ! grep -qv '^runner ' <<< "${pods}"; then
   echo "::error::the task of run ${running} doesn't run at Conquest"
-  run_pods "${running}" status.phase!=Succeeded
+  run_pods "${running}"
   exit 1
 fi
 check POST "/runs/${running}/cancel" 200 ".run_id == \"${running}\""
 await_state "${running}" CANCELED
 [ "$(backend_state "${running}")" = CANCELED ] \
   || { echo "::error::run ${running} isn't canceled at Conquest"; exit 1; }
+# Conquest deletes the runner and the task Pods of a canceled run (in any
+# phase)
 for _ in $(seq 120); do
-  [ -z "$(active_pods "${running}")" ] && break
+  pods="$(run_pods "${running}")"
+  [ -z "${pods}" ] && break
   sleep 1
 done
-if [ -n "$(active_pods "${running}")" ]; then
-  echo "::error::Pods of run ${running} still run at Conquest"
-  active_pods "${running}"
+if [ -n "${pods}" ]; then
+  echo "::error::Pods of run ${running} are left at Conquest"
+  echo "${pods}"
   exit 1
 fi
 running=""

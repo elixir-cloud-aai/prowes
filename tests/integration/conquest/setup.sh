@@ -9,8 +9,8 @@
 # the cluster's node, where proWES reaches it (`compose.yaml`).
 #
 # Run it from the repository root, with `KUBECONFIG` set to the cluster's;
-# needs curl, tar, kubectl and helm. Run by the matrix entry `Conquest` of
-# the `integration` job of `.github/workflows/ci.yml`.
+# needs curl, tar, kind, kubectl and helm. Run by the matrix entry
+# `Conquest` of the `integration` job of `.github/workflows/ci.yml`.
 set -euo pipefail
 
 # The commit of Conquest's chart and images (`values.yaml`); update both
@@ -22,10 +22,21 @@ CLUSTER=prowes-conquest
 NODE_PORT=30080
 here="$(dirname "$0")"
 
-# Only on the kind cluster: the script installs into the current context
+# Only on the kind cluster: the script installs into the current context,
+# which must be kind's context of the cluster and point to its API server
 context="$(kubectl config current-context)"
 if [ "${context}" != "kind-${CLUSTER}" ]; then
   echo "The current context is ${context}, not kind-${CLUSTER}" >&2
+  exit 1
+fi
+server="$(kubectl config view --minify \
+  -o jsonpath='{.clusters[0].cluster.server}')"
+kind_server="$(kind get kubeconfig --name "${CLUSTER}" \
+  | kubectl config view --kubeconfig /dev/stdin \
+    -o jsonpath="{.clusters[?(@.name==\"kind-${CLUSTER}\")].cluster.server}")"
+if [ -z "${kind_server}" ] || [ "${server}" != "${kind_server}" ]; then
+  echo "The context kind-${CLUSTER} points to ${server}, not to the API" \
+    "server of the kind cluster ${CLUSTER} (${kind_server:-none})" >&2
   exit 1
 fi
 
