@@ -68,7 +68,7 @@ services:
       start_period: 30s
 
   rabbitmq:
-    image: docker.io/library/rabbitmq:4.4.0
+    image: docker.io/library/rabbitmq:4.4.1
     hostname: rabbitmq
     restart: unless-stopped
     environment:
@@ -90,7 +90,7 @@ services:
   # need MongoDB 4.4 or later); 8.0 refuses to start on Linux kernels 6.19 to
   # 7.0.13 (https://jira.mongodb.org/browse/SERVER-121912)
   mongodb:
-    image: docker.io/library/mongo:7.0.45
+    image: docker.io/library/mongo:7.0.48
     restart: unless-stopped
     volumes:
       - mongodb-data:/data/db
