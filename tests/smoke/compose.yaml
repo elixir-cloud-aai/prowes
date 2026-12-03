@@ -15,12 +15,17 @@
 # which proWES trusts instead of the public ones (`REQUESTS_CA_BUNDLE`), so
 # that no run leaves the Compose network
 
-# Settings of the app and the Celery worker
+# Settings of the app and the Celery worker; the client of proWES at the
+# fake identity provider (`CLIENT_ID` and `CLIENT_SECRET` in `fake_wes.py`,
+# which must match: test values, no secrets; deployments set them from a
+# Secret)
 x-smoke: &smoke
   image: prowes:smoke
   environment:
     FOCA_CONFIG_OVERLAY: /smoke/config.yaml
     REQUESTS_CA_BUNDLE: /certs/ca.pem
+    PROWES_CLIENT_ID: prowes-smoke-client
+    PROWES_CLIENT_SECRET: smoke-test-only
   volumes:
     - ./tests/smoke:/smoke:ro
     - smoke-certs-data:/certs:ro

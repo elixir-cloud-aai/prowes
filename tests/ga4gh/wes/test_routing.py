@@ -174,7 +174,7 @@ def _overlay(*entries: tuple[str, str | None]) -> str:
         return "custom:\n  wes:\n    backends: []\n"
     text = "custom:\n  wes:\n    backends:\n"
     for url, version in entries:
-        text += f"      - type: ga4gh-wes\n        url: {url}\n"
+        text += f"      - type: ga4gh-wes\n        auth: none\n        url: {url}\n"
         if version is not None:
             text += f'        labels: {{wes.version: "{version}"}}\n'
     return text
@@ -627,14 +627,28 @@ def _wes(*entries: dict[str, Any]) -> Wes:
 @pytest.mark.parametrize("label", ["1.0", "1.0.1", "1.1", "v1.1.0"])
 def test_config_label(label: str) -> None:
     """Labels `wes.version` of supported versions are accepted."""
-    _wes({"type": "ga4gh-wes", "url": URL_11, "labels": {"wes.version": label}})
+    _wes(
+        {
+            "type": "ga4gh-wes",
+            "url": URL_11,
+            "auth": "none",
+            "labels": {"wes.version": label},
+        }
+    )
 
 
 @pytest.mark.parametrize("label", ["2.0", "1", "latest", ""])
 def test_config_label_unknown(label: str) -> None:
     """Labels `wes.version` of other versions stop the app on startup."""
     with pytest.raises(ValidationError, match="supported WES versions"):
-        _wes({"type": "ga4gh-wes", "url": URL_11, "labels": {"wes.version": label}})
+        _wes(
+            {
+                "type": "ga4gh-wes",
+                "url": URL_11,
+                "auth": "none",
+                "labels": {"wes.version": label},
+            }
+        )
 
 
 def test_config_label_registry() -> None:

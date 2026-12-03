@@ -11,6 +11,7 @@ requests (the limits of `custom.post_runs`).
 """
 
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 import email.parser
 import email.policy
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -23,7 +24,7 @@ import threading
 import time
 from typing import Any
 
-from foca.plugins.backends import clear_caches, registry
+from foca.plugins.backends import NO_CREDENTIALS, Credentials, clear_caches, registry
 from foca.utils.http import (
     AddressNotAllowed,
     HttpResponse,
@@ -39,7 +40,7 @@ from pro_wes.exceptions import (
     EngineRequestNotSent,
     EngineUnavailable,
 )
-from pro_wes.ga4gh.wes import client_wes
+from pro_wes.ga4gh.wes import backends, client_wes
 from pro_wes.ga4gh.wes.client_wes import CA_BUNDLE_ENV, WesClient
 from pro_wes.ga4gh.wes.models import (
     ErrorResponse,
@@ -176,17 +177,20 @@ class FakeHttp:
 
 
 def _client(http: FakeHttp, token: str | None = TOKEN) -> WesClient:
-    """Get a client with a fake guarded HTTP client.
+    """Get a client with a fake guarded HTTP client, and fake credentials.
 
     Args:
         http: Fake guarded HTTP client.
-        token: Bearer token of the client.
+        token: Bearer token that the credentials of the WES instance carry;
+            none if `None`.
 
     Returns:
         WES client.
     """
-    client = WesClient(host=HOST, token=token)
+    client = WesClient(host=HOST)
     client.http = http  # type: ignore[assignment]
+    credentials = NO_CREDENTIALS if token is None else Credentials.bearer(token)
+    client._credentials = lambda: credentials  # type: ignore[method-assign]
     return client
 
 
@@ -275,18 +279,9 @@ def test_url(host: str, base_path: str, url: str) -> None:
 
 
 @pytest.mark.usefixtures("foca_app")
-def test_set_token() -> None:
-    """Tokens can be set after the client was created."""
-    client = WesClient(host=HOST)
-    assert client.token is None
-    client.set_token(TOKEN)
-    assert client.token == TOKEN
-
-
-@pytest.mark.usefixtures("foca_app")
 def test_headers() -> None:
-    """Headers carry the accepted type, the token and the content type."""
-    client = WesClient(host=HOST, token=TOKEN)
+    """Headers carry the accepted type, the credentials and the content type."""
+    client = _client(FakeHttp())
     assert client.headers() == {
         "Accept": "application/json",
         "Authorization": f"Bearer {TOKEN}",
@@ -299,24 +294,16 @@ def test_headers() -> None:
 
 
 @pytest.mark.usefixtures("foca_app")
-@pytest.mark.parametrize("token", [None, ""], ids=["no token", "empty token"])
-def test_headers_without_token(token: str | None) -> None:
-    """Without a token, no `Authorization` header is sent (#166).
-
-    Before, the literal header `Authorization: Bearer None` was sent, which
-    WES instances that check tokens reject as an invalid token.
-
-    Args:
-        token: Missing or empty bearer token.
-    """
-    assert WesClient(host=HOST, token=token).headers() == {"Accept": "application/json"}
+def test_headers_without_credentials() -> None:
+    """Without credentials, no `Authorization` header is sent (#166)."""
+    assert _client(FakeHttp(), token=None).headers() == {"Accept": "application/json"}
 
 
 @pytest.mark.usefixtures("foca_app")
-def test_headers_token_unset() -> None:
-    """A token that was unset is no longer sent (#166)."""
-    client = WesClient(host=HOST, token=TOKEN)
-    client.set_token(None)
+def test_headers_not_authenticated() -> None:
+    """Clients that don't authenticate look no credentials up."""
+    client = WesClient(host=HOST, authenticate=False)
+    assert not client.listed
     assert client.headers() == {"Accept": "application/json"}
 
 
@@ -709,7 +696,8 @@ def test_access_configured(
     """Configured WES instances may have private addresses, others not."""
     add_overlay(
         "custom:\n  wes:\n    backends:\n"
-        f"      - type: ga4gh-wes\n        url: {BACKEND_URL}\n" + overlay
+        f"      - type: ga4gh-wes\n        auth: none\n"
+        f"        url: {BACKEND_URL}\n" + overlay
     )
     app = init_app()
     with app.app.app_context():
@@ -729,7 +717,7 @@ def test_access_discovered(
     add_overlay(
         "server:\n  public_url: https://prowes.example.org\n"
         "custom:\n  wes:\n    backends:\n"
-        "      - type: ga4gh-service-registry\n"
+        "      - type: ga4gh-service-registry\n        auth: none\n"
         f"        url: {REGISTRY_URL}\n"
         f"        allow_private_addresses: {str(allow_private).lower()}\n"
     )
@@ -844,8 +832,8 @@ def _local_app(add_overlay: Callable[[str], None], url: str, extra: str = "") ->
         "custom:\n  wes:\n"
         + extra
         + "    backends:\n"
-        + f"      - type: ga4gh-wes\n        url: {url}\n"
-        + "        url_schemes: [https, http]\n"
+        + f"      - type: ga4gh-wes\n        auth: none\n"
+        f"        url: {url}\n" + "        url_schemes: [https, http]\n"
     )
     return init_app()
 
@@ -897,7 +885,7 @@ def test_local_response_too_large(
     server.answer = (200, {}, b'{"run_id": "' + b"x" * 100 + b'"}', 0.0)
     app = _local_app(add_overlay, _url(server), "    max_response_size: 50\n")
     with app.app.app_context(), pytest.raises(EngineOutcomeUnknown) as info:
-        WesClient(host=_url(server)).get_run(run_id=RUN_ID)
+        WesClient(host=_url(server), authenticate=False).get_run(run_id=RUN_ID)
     assert info.value.reason == "response_too_large"
 
 
@@ -958,11 +946,12 @@ def test_local_http_not_allowed(
     """The `http` URL of a WES instance configured with `https` only is refused."""
     url = _url(server, scheme="https")
     add_overlay(
-        f"custom:\n  wes:\n    backends:\n      - type: ga4gh-wes\n        url: {url}\n"
+        f"custom:\n  wes:\n    backends:\n      - type: ga4gh-wes\n        auth: none\n"
+        f"        url: {url}\n"
     )
     app = init_app()
     with app.app.app_context(), pytest.raises(EngineRequestNotSent) as info:
-        WesClient(host=_url(server)).get_run(run_id=RUN_ID)
+        WesClient(host=_url(server), authenticate=False).get_run(run_id=RUN_ID)
     assert info.value.reason == "invalid_url"
     assert server.paths == []
 
@@ -982,7 +971,7 @@ def test_unknown_private_address_refused(server: _Server) -> None:
     """WES instances that the list doesn't yield get public addresses only."""
     url = _url(server, scheme="https")
     with pytest.raises(EngineRequestNotSent) as info:
-        WesClient(host=url).get_run(run_id=RUN_ID)
+        WesClient(host=url, authenticate=False).get_run(run_id=RUN_ID)
     assert info.value.reason == "not_public"
     assert server.paths == []
 
@@ -991,7 +980,7 @@ def test_unknown_private_address_refused(server: _Server) -> None:
 def test_unknown_http_refused(server: _Server) -> None:
     """WES instances that the list doesn't yield get `https` only."""
     with pytest.raises(EngineRequestNotSent) as info:
-        WesClient(host=_url(server)).get_run(run_id=RUN_ID)
+        WesClient(host=_url(server), authenticate=False).get_run(run_id=RUN_ID)
     assert info.value.reason == "invalid_url"
     assert server.paths == []
 
@@ -1005,7 +994,7 @@ def test_discovered_private_address_refused(
     add_overlay(
         "server:\n  public_url: https://prowes.example.org\n"
         "custom:\n  wes:\n    backends:\n"
-        "      - type: ga4gh-service-registry\n"
+        "      - type: ga4gh-service-registry\n        auth: none\n"
         f"        url: {REGISTRY_URL}\n"
     )
 
@@ -1024,34 +1013,70 @@ def test_discovered_private_address_refused(
     monkeypatch.setattr(socket, "getaddrinfo", _getaddrinfo)
     app = init_app()
     with app.app.app_context(), pytest.raises(EngineRequestNotSent) as info:
-        WesClient(host=DISCOVERED_URL).get_run(run_id=RUN_ID)
+        WesClient(host=DISCOVERED_URL, authenticate=False).get_run(run_id=RUN_ID)
     assert info.value.reason == "not_public"
 
 
-@pytest.fixture
-def fake_wes_tls(tmp_path: Path) -> Iterator[tuple[str, Path]]:
+@contextmanager
+def _serve_fake_wes_tls(
+    directory: Path, tokens: bool = False
+) -> Iterator[tuple[str, Path]]:
     """Serve the smoke test's fake WES over HTTPS on the loopback interface.
 
     With a certificate of its own certificate authority, for `localhost`.
 
     Args:
-        tmp_path: Temporary directory of the test.
+        directory: Directory of the certificates.
+        tokens: Whether the WES API requires tokens of proWES's client, as
+            in the Compose smoke test.
 
     Yields:
         Base URL of the fake WES, and the file of its certificate authority;
         stopped afterwards.
     """
-    fake_wes.create_certificates(tmp_path)
+    fake_wes.create_certificates(directory)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    context.load_cert_chain(tmp_path / "server.pem", tmp_path / "server-key.pem")
+    context.load_cert_chain(directory / "server.pem", directory / "server-key.pem")
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), fake_wes.Handler)
     httpd.daemon_threads = True
     httpd.socket = context.wrap_socket(httpd.socket, server_side=True)
+    if tokens:
+        httpd.certs = directory  # type: ignore[attr-defined]
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
-    yield f"https://localhost:{httpd.server_address[1]}", tmp_path / "ca.pem"
-    httpd.shutdown()
-    httpd.server_close()
+    try:
+        yield f"https://localhost:{httpd.server_address[1]}", directory / "ca.pem"
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+@pytest.fixture
+def fake_wes_tls(tmp_path: Path) -> Iterator[tuple[str, Path]]:
+    """Serve the smoke test's fake WES over HTTPS, without token checks.
+
+    Args:
+        tmp_path: Temporary directory of the test.
+
+    Yields:
+        Base URL of the fake WES, and the file of its certificate authority.
+    """
+    with _serve_fake_wes_tls(tmp_path) as served:
+        yield served
+
+
+@pytest.fixture
+def fake_wes_tls_tokens(tmp_path: Path) -> Iterator[tuple[str, Path]]:
+    """Serve the smoke test's fake WES over HTTPS, requiring proWES's tokens.
+
+    Args:
+        tmp_path: Temporary directory of the test.
+
+    Yields:
+        Base URL of the fake WES, and the file of its certificate authority.
+    """
+    with _serve_fake_wes_tls(tmp_path, tokens=True) as served:
+        yield served
 
 
 def test_tls_with_ca_bundle(
@@ -1066,7 +1091,8 @@ def test_tls_with_ca_bundle(
     url, ca_bundle = fake_wes_tls
     monkeypatch.setenv(CA_BUNDLE_ENV, str(ca_bundle))
     add_overlay(
-        f"custom:\n  wes:\n    backends:\n      - type: ga4gh-wes\n        url: {url}\n"
+        f"custom:\n  wes:\n    backends:\n      - type: ga4gh-wes\n        auth: none\n"
+        f"        url: {url}\n"
     )
     app = init_app()
     with app.app.app_context():
@@ -1087,7 +1113,8 @@ def test_tls_without_ca_bundle(
     """Without the CA bundle, certificates of other authorities are refused."""
     url, _ = fake_wes_tls
     add_overlay(
-        f"custom:\n  wes:\n    backends:\n      - type: ga4gh-wes\n        url: {url}\n"
+        f"custom:\n  wes:\n    backends:\n      - type: ga4gh-wes\n        auth: none\n"
+        f"        url: {url}\n"
     )
     app = init_app()
     with app.app.app_context(), pytest.raises(EngineRequestNotSent) as info:
@@ -1118,7 +1145,8 @@ def test_tls_ca_bundle_unusable(
         path.write_text("not a certificate\n")
     monkeypatch.setenv(CA_BUNDLE_ENV, str(path))
     add_overlay(
-        f"custom:\n  wes:\n    backends:\n      - type: ga4gh-wes\n        url: {url}\n"
+        f"custom:\n  wes:\n    backends:\n      - type: ga4gh-wes\n        auth: none\n"
+        f"        url: {url}\n"
     )
     app = init_app()
     with app.app.app_context(), pytest.raises(EngineRequestNotSent) as info:
@@ -1131,3 +1159,40 @@ def test_tls_ca_bundle_unusable(
         error = error.__cause__ or error.__context__
     expected = "CA bundle not found" if bundle == "missing" else "NO_CERTIFICATE_OR_CRL"
     assert any(expected in cause for cause in causes)
+
+
+def test_tls_with_client_token(
+    add_overlay: Callable[[str], None],
+    monkeypatch: pytest.MonkeyPatch,
+    fake_wes_tls_tokens: tuple[str, Path],
+) -> None:
+    """WES instances that require tokens get proWES's own, fetched for them.
+
+    As in the Compose smoke test: the fake WES requires access tokens of
+    proWES's client for its audience, and issues them (client credentials
+    grant). Its key is known beforehand, so that it reads no other host.
+    Requests without the token are refused.
+    """
+    url, ca_bundle = fake_wes_tls_tokens
+    monkeypatch.setenv(CA_BUNDLE_ENV, str(ca_bundle))
+    monkeypatch.setenv(backends.CLIENT_ID_ENV, fake_wes.CLIENT_ID)
+    monkeypatch.setenv(backends.CLIENT_SECRET_ENV, fake_wes.CLIENT_SECRET)
+    monkeypatch.setitem(
+        fake_wes.ISSUER_KEYS, fake_wes.KEY_ID, fake_wes.KEY.public_key()
+    )
+    add_overlay(
+        "custom:\n  wes:\n    client_credentials:\n"
+        f"      token_endpoint: {url}{fake_wes.IDP_PATH}token\n"
+        "      audience_parameter: audience\n"
+        f"    backends:\n      - type: ga4gh-wes\n        url: {url}\n"
+        "        audience: https://localhost\n"
+    )
+    app = init_app()
+    with app.app.app_context():
+        response = WesClient(host=url).post_run(form_data=FORM_DATA)
+        assert isinstance(response, RunId)
+        refused = WesClient(host=url, authenticate=False).get_run_status(
+            run_id=response.run_id
+        )
+    assert isinstance(refused, ErrorResponse)
+    assert refused.status_code == 401

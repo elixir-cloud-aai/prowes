@@ -79,7 +79,6 @@ def test_track_run_without_remote_run_id(
                     remote_host="https://wes.example.org",
                     remote_base_path="/ga4gh/wes/v1",
                     remote_run_id=REMOTE_RUN_ID,
-                    jwt=None,
                 )
         finally:
             task__track_run_progress.pop_request()

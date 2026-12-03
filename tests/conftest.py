@@ -165,7 +165,7 @@ def app_env(
         "    retry:\n"
         "      backoff: 0\n"
         "    backends:\n"
-        "      - type: ga4gh-wes\n"
+        "      - type: ga4gh-wes\n        auth: none\n"
         f"        url: {BACKEND_URL}\n"
         # of WES 1.1, so that its service info isn't read
         '        labels: {wes.version: "1.1"}\n'

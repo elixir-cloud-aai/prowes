@@ -16,6 +16,7 @@ import pytest
 from pro_wes.app import init_app
 from pro_wes.config_models import DEFAULT_API_PATH, Wes, WesServiceEntry
 from pro_wes.exceptions import NoBackendAvailable
+from pro_wes.ga4gh.wes import backends, client_wes
 from pro_wes.ga4gh.wes.backends import WES_API
 from pro_wes.ga4gh.wes.client_wes import WesClient
 from pro_wes.ga4gh.wes.models import RunId
@@ -24,6 +25,7 @@ from pro_wes.ga4gh.wes.workflow_runs import WorkflowRuns
 from pro_wes.tasks.track_run_progress import task__track_run_progress
 from pro_wes.utils.db_names import RUN_COLLECTION, RUN_DB
 from tests.conftest import BACKEND_URL, TokenClient
+from tests.ga4gh.wes.test_client_wes import FakeHttp
 
 BASE_PATH = "/ga4gh/wes/v1"
 REGISTRY_URL = "https://registry.example.org/ga4gh/registry/v1"
@@ -116,10 +118,10 @@ def _registry_overlay(first: bool = True) -> str:
         YAML text of the overlay.
     """
     entries = [
-        "      - type: ga4gh-service-registry\n"
+        "      - type: ga4gh-service-registry\n        auth: none\n"
         f"        url: {REGISTRY_URL}\n"
         "        allow_private_addresses: true\n",
-        f"      - type: ga4gh-wes\n        url: {BACKEND_URL}\n",
+        f"      - type: ga4gh-wes\n        auth: none\n        url: {BACKEND_URL}\n",
     ]
     if not first:
         entries.reverse()
@@ -144,7 +146,8 @@ def test_config_defaults() -> None:
     assert entry.url == "https://wes.example.org"
     assert entry.id == entry.url
     assert entry.api_path == DEFAULT_API_PATH
-    assert entry.auth == "none"
+    # proWES's token, as FOCA's entries default to
+    assert entry.auth == "client_credentials"
 
 
 @pytest.mark.parametrize(
@@ -173,30 +176,24 @@ def test_config_api_path_invalid(api_path: str) -> None:
 @pytest.mark.parametrize(
     ("backends", "message"),
     [
-        # credentials come with authentication (#120)
+        # HTTP Basic credentials need the variables of their values
         (
             [{"type": "ga4gh-wes", "url": "https://wes.example.org", "auth": "basic"}],
-            "auth\n  Input should be 'none'",
+            "`basic` is needed with, and only with, `auth: basic`",
+        ),
+        # tokens of proWES need its identity provider (the default)
+        (
+            [{"type": "ga4gh-wes", "url": "https://wes.example.org"}],
+            "need the `issuer` or `token_endpoint` of `client_credentials`",
         ),
         (
-            [
-                {
-                    "type": "ga4gh-wes",
-                    "url": "https://wes.example.org",
-                    "auth": "client_credentials",
-                }
-            ],
-            "auth\n  Input should be 'none'",
+            [{"type": "ga4gh-service-registry", "url": REGISTRY_URL}],
+            "need the `issuer` or `token_endpoint` of `client_credentials`",
         ),
+        # registries have no HTTP Basic credentials
         (
-            [
-                {
-                    "type": "ga4gh-service-registry",
-                    "url": REGISTRY_URL,
-                    "auth": "client_credentials",
-                }
-            ],
-            "auth\n  Input should be 'none'",
+            [{"type": "ga4gh-service-registry", "url": REGISTRY_URL, "auth": "basic"}],
+            "auth",
         ),
         # TES instances
         (
@@ -250,6 +247,7 @@ def test_config_http_allowed() -> None:
                     "type": "ga4gh-wes",
                     "url": "http://fake-wes:8080",
                     "url_schemes": ["http"],
+                    "auth": "none",
                 }
             ]
         }
@@ -263,9 +261,10 @@ def test_init_app_refuses_own_url(add_overlay: Callable[[str], None]) -> None:
         "server:\n"
         f"  public_url: {BACKEND_URL}\n"
         "custom:\n  wes:\n    backends:\n"
-        f"      - type: ga4gh-wes\n        url: {BACKEND_URL}/\n"
+        f"      - type: ga4gh-wes\n        auth: none\n"
+        f"        url: {BACKEND_URL}/\n"
     )
-    with pytest.raises(ValueError, match="at or below the public URL"):
+    with pytest.raises(RuntimeError, match="at or below the public URL"):
         init_app()
 
 
@@ -275,10 +274,11 @@ def test_init_app_refuses_own_api_path(add_overlay: Callable[[str], None]) -> No
         "server:\n"
         f"  public_url: {BACKEND_URL}/prowes\n"
         "custom:\n  wes:\n    backends:\n"
-        f"      - type: ga4gh-wes\n        url: {BACKEND_URL}\n"
+        f"      - type: ga4gh-wes\n        auth: none\n"
+        f"        url: {BACKEND_URL}\n"
         "        api_path: /prowes/ga4gh/wes/v1\n"
     )
-    with pytest.raises(ValueError, match="public URL"):
+    with pytest.raises(RuntimeError, match=r"WES API of WES instance .* public URL"):
         init_app()
 
 
@@ -288,9 +288,10 @@ def test_init_app_refuses_registry_without_public_url(
     """Registry entries need the public URL of proWES, to leave it out."""
     add_overlay(
         "custom:\n  wes:\n    backends:\n"
-        f"      - type: ga4gh-service-registry\n        url: {REGISTRY_URL}\n"
+        f"      - type: ga4gh-service-registry\n        auth: none\n"
+        f"        url: {REGISTRY_URL}\n"
     )
-    with pytest.raises(ValueError, match="need the public URL"):
+    with pytest.raises(RuntimeError, match=r"`server.public_url` is not set"):
         init_app()
 
 
@@ -317,9 +318,11 @@ def test_select_backend_first(add_overlay: Callable[[str], None]) -> None:
     """New runs go to the first WES instance, at its API path."""
     add_overlay(
         "custom:\n  wes:\n    backends:\n"
-        "      - type: ga4gh-wes\n        url: https://first.example.org\n"
+        "      - type: ga4gh-wes\n        auth: none\n"
+        f"        url: https://first.example.org\n"
         "        api_path: /api/\n"
-        f"      - type: ga4gh-wes\n        url: {BACKEND_URL}\n"
+        f"      - type: ga4gh-wes\n        auth: none\n"
+        f"        url: {BACKEND_URL}\n"
     )
     app = init_app()
     with app.app.app_context():
@@ -330,7 +333,8 @@ def test_select_backend_api_at_url(add_overlay: Callable[[str], None]) -> None:
     """WES instances with the API at their URL (`api_path: /`) get no path."""
     add_overlay(
         "custom:\n  wes:\n    backends:\n"
-        f"      - type: ga4gh-wes\n        url: {BACKEND_URL}\n"
+        f"      - type: ga4gh-wes\n        auth: none\n"
+        f"        url: {BACKEND_URL}\n"
         "        api_path: /\n"
     )
     app = init_app()
@@ -374,7 +378,8 @@ def test_select_backend_registry_empty(
     add_overlay(
         "server:\n  public_url: https://prowes.example.org\n"
         "custom:\n  wes:\n    backends:\n"
-        f"      - type: ga4gh-service-registry\n        url: {REGISTRY_URL}\n"
+        f"      - type: ga4gh-service-registry\n        auth: none\n"
+        f"        url: {REGISTRY_URL}\n"
     )
 
     def _unreachable(*_args: Any, **_kwargs: Any) -> Any:
@@ -422,7 +427,8 @@ def test_post_run_to_configured_backend(
     """Runs are sent to, stored with and tracked at the chosen WES instance."""
     add_overlay(
         "custom:\n  wes:\n    backends:\n"
-        "      - type: ga4gh-wes\n        url: https://wes.example.com\n"
+        "      - type: ga4gh-wes\n        auth: none\n"
+        "        url: https://wes.example.com\n"
         "        api_path: /\n"
     )
     urls: list[str] = []
@@ -459,30 +465,40 @@ def test_post_run_to_configured_backend(
     assert tracked[0]["remote_base_path"] == ""
 
 
-@pytest.mark.usefixtures("app_env", "mongodb")
+@pytest.mark.usefixtures("mongodb")
 def test_client_token_not_passed_on(
+    add_overlay: Callable[[str], None],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The client's token reaches no WES instance (`auth: none`, #120)."""
-    tokens: list[str | None] = []
-    tracked: list[dict[str, Any]] = []
-    original = WesClient.set_token
+    """WES instances get proWES's own token, never the caller's (#182)."""
+    add_overlay(
+        "custom:\n  wes:\n"
+        "    client_credentials:\n      token_endpoint: https://idp.example.org/token\n"
+        "    backends:\n"
+        f"      - type: ga4gh-wes\n        url: {BACKEND_URL}\n"
+        '        labels: {wes.version: "1.1"}\n'
+    )
+    monkeypatch.setenv("PROWES_CLIENT_ID", "prowes")
+    monkeypatch.setenv("PROWES_CLIENT_SECRET", "secret")
+    monkeypatch.setattr(
+        backends.token_provider, "get_token", lambda *_args, **_kwargs: "own-token"
+    )
+    clients: list[FakeHttp] = []
 
-    def _set_token(self: WesClient, token: str | None = None) -> None:
-        """Record the token of a client.
+    def _http(**_kwargs: Any) -> FakeHttp:
+        """Create a fake guarded HTTP client, and record it.
 
         Args:
-            self: WES client.
-            token: Token of the client.
-        """
-        tokens.append(token)
-        original(self, token)
+            **_kwargs: Settings of the guarded client; ignored.
 
-    monkeypatch.setattr(WesClient, "set_token", _set_token)
-    monkeypatch.setattr(
-        WesClient, "post_run", lambda *_args, **_kwargs: RunId(run_id="REMOTE1")
-    )
-    monkeypatch.setattr(WesClient, "cancel_run", lambda *_args, **_kwargs: None)
+        Returns:
+            The fake client.
+        """
+        clients.append(FakeHttp(body={"run_id": "REMOTE1"}))
+        return clients[-1]
+
+    monkeypatch.setattr(client_wes, "GuardedClient", _http)
+    tracked: list[dict[str, Any]] = []
     monkeypatch.setattr(
         task__track_run_progress,
         "apply_async",
@@ -490,9 +506,14 @@ def test_client_token_not_passed_on(
     )
     app = init_app()
     with app.app.test_request_context(
-        f"{BASE_PATH}/runs", method="POST", data=RUN_REQUEST
+        f"{BASE_PATH}/runs",
+        method="POST",
+        data=RUN_REQUEST,
+        headers={"Authorization": "Bearer client-token"},
     ):
-        run_id = WorkflowRuns().run_workflow(jwt="client-token")["run_id"]
-        WorkflowRuns().cancel_run(run_id=run_id, jwt="client-token")
-    assert tokens == [None, None]
-    assert tracked[0]["jwt"] is None
+        run_id = WorkflowRuns().run_workflow()["run_id"]
+        WorkflowRuns().cancel_run(run_id=run_id)
+    headers = [call["headers"] for http in clients for call in http.calls]
+    assert len(headers) == 2
+    assert all(header["Authorization"] == "Bearer own-token" for header in headers)
+    assert "jwt" not in tracked[0]

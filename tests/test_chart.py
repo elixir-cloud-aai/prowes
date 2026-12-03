@@ -270,9 +270,14 @@ def test_config_wes_backends() -> None:
         {"type": "ga4gh-wes", "url": "https://wes.example.org"},
         {"type": "ga4gh-service-registry", "url": "https://registry.example.org"},
     ]
-    docs = _render("--set-json", f"config.custom.wes.backends={json.dumps(backends)}")
+    # the identity provider of proWES's tokens for them (`auth` default)
+    wes = {
+        "client_credentials": {"issuer": "https://login.example.org/oidc/"},
+        "backends": backends,
+    }
+    docs = _render("--set-json", f"config.custom.wes={json.dumps(wes)}")
     overlay = _overlay(docs)
-    assert overlay["custom"] == {"wes": {"backends": backends}}
+    assert overlay["custom"] == {"wes": wes}
     custom = CustomConfig.model_validate(overlay["custom"])
     assert [entry.url for entry in custom.wes.backends] == [
         backend["url"] for backend in backends

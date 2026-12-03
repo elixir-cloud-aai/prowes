@@ -8,7 +8,10 @@
 # smoke test sees state changes quickly. The fake WES is also the identity
 # provider whose access tokens proWES requires (`security.auth`), reached
 # over HTTPS as the WES API (`ISSUER` and `AUDIENCE` in `fake_wes.py`, which
-# must match)
+# must match); proWES gets its own tokens there too (client credentials
+# grant, `custom.wes.client_credentials`, with the client of `compose.yaml`),
+# one for each fake WES (`audience_parameter`: their URLs), as their WES API
+# accepts only those (`auth: client_credentials`, the default)
 security:
   auth:
     issuers:
@@ -19,6 +22,9 @@ custom:
   post_runs:
     polling_wait: 1
   wes:
+    client_credentials:
+      issuer: https://fake-wes/oidc/
+      audience_parameter: audience
     backends:
       - type: ga4gh-wes
         url: https://fake-wes
