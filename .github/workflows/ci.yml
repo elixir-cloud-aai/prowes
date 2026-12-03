@@ -365,17 +365,21 @@ jobs:
   # implementation and back. Sapporo (pinned by digest) runs the workflow
   # engine (cwltool) in containers through the Docker socket of the runner;
   # WESkit's image is built from the commit of its release (with its base
-  # image pinned by digest), and runs Snakemake in its worker's container.
-  # Their images and the engine's come from third parties' registries.
+  # image pinned by digest), and runs Snakemake in its worker's container;
+  # Conquest runs on a kind cluster (`cluster`), installed from its chart's
+  # commit with images pinned by digest, and runs Snakemake's jobs as Pods
+  # of its own TES there. Their images and the engines' come from third
+  # parties' registries.
   # Needed by the gate, and so not skipped for edits of a pull request, like
   # the other jobs
   integration:
     name: Integration (${{ matrix.backend }})
     runs-on: ubuntu-latest
     # Up to 10 minutes for the images (WESkit's is built from its source)
-    # and for the services to become healthy, and up to 5 minutes for each
+    # and for the services to become healthy, and up to 5 minutes (10 for
+    # Conquest, whose first run pulls its runner and task images) for each
     # wait of the script (`FINAL_WAIT`)
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -388,6 +392,11 @@ jobs:
             compose: tests/integration/weskit/compose.yaml
             check: tests/integration/weskit/check.sh
             project: prowes-integration-weskit
+          - backend: Conquest
+            compose: tests/integration/conquest/compose.yaml
+            check: tests/integration/conquest/check.sh
+            project: prowes-integration-conquest
+            cluster: true
     # The Compose files and project of the script (its defaults), for the
     # steps after it
     env:
@@ -398,6 +407,21 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # As in `chart-install`, for backends on a kind cluster
+      - name: Set up Helm
+        if: matrix.cluster
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v3.22.1
+      - name: Create kind cluster
+        if: matrix.cluster
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          version: v0.33.0
+          cluster_name: prowes-conquest
+      - name: Set up ${{ matrix.backend }} on the cluster
+        if: matrix.cluster
+        run: tests/integration/conquest/setup.sh
       - name: Start app and ${{ matrix.backend }}
         run: docker compose up -d --build --wait --wait-timeout 600
       # Also writes the WES version of the backend's service info to the job
@@ -409,6 +433,13 @@ jobs:
       - name: Show logs
         if: failure() || cancelled()
         run: docker compose logs
+      - name: Show cluster state
+        if: matrix.cluster && (failure() || cancelled())
+        run: |
+          kubectl get all -n conquest || true
+          kubectl describe pods -n conquest || true
+          kubectl logs -n conquest --all-containers --prefix \
+            -l app.kubernetes.io/name=conquest --tail=200 || true
 
   # On pushes that publish (`PUBLISH`), builds the image once and pushes it
   # by digest only (untagged, with SBOM and provenance attestations,

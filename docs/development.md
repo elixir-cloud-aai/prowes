@@ -210,7 +210,7 @@ how to run them locally:
 | `chart` | Chart | `helm dependency build deployment`, `(cd deployment && sha256sum -c charts.sha256)`, `helm lint deployment --strict -f deployment/ci/test-values.yaml` (also with `-f deployment/ci/optional-values.yaml` and with MongoDB auth off; see the job), `uv run pytest tests/test_chart.py` |
 | `chart-install` | Chart install | `tests/chart/install.sh` on a kind cluster `chart-testing` (see [Testing the chart](deployment.md#testing-the-chart)) |
 | `smoke` | Smoke test | `tests/smoke/check.sh` (see [Smoke test](#smoke-test)) |
-| `integration` | Integration (Sapporo), Integration (WESkit) | `tests/integration/check.sh`, `tests/integration/weskit/check.sh` (see [Integration test](#integration-test)) |
+| `integration` | Integration (Sapporo), Integration (WESkit), Integration (Conquest) | `tests/integration/check.sh`, `tests/integration/weskit/check.sh`, `tests/integration/conquest/setup.sh` and `check.sh` (see [Integration test](#integration-test)) |
 | `push` | Push image | Pushes to `dev` only (and fork dry runs, see below): builds the image and pushes it by digest |
 | `scan` | Scan image | Where nothing is pushed (pull requests, forks): `docker build -t prowes:scan .`, then [Trivy](https://trivy.dev/) on `prowes:scan` with `.trivyignore.yaml`; otherwise the pushed digest |
 | `publish` | Publish image | Pushes to `dev` only (and fork dry runs), after all other checks passed: attests, signs and tags the scanned digest (`dev`, `sha-<commit>`) |
@@ -273,8 +273,8 @@ and no run leaves the Compose network.
 ## Integration test
 
 The integration tests run proWES as the smoke test does, but against real
-WES implementations, one per test (and per entry of the CI job): Sapporo
-and [WESkit](#weskit). The test against Sapporo
+WES implementations, one per test (and per entry of the CI job): Sapporo,
+[WESkit](#weskit) and [Conquest](#conquest). The test against Sapporo
 ([`tests/integration/`](https://github.com/elixir-cloud-aai/prowes/tree/dev/tests/integration))
 runs proWES against
 [Sapporo](https://github.com/sapporo-wes/sapporo-service), a real WES
@@ -400,6 +400,65 @@ Where WESkit 1.0.0 differs from WES 1.1.0, the test accommodates it:
   (`static_service_info`): `1.1.0` here, so proWES routes runs to it as a
   WES 1.1 instance without the label `wes.version`.
 
+### Conquest
+
+The integration test against
+[Conquest](https://github.com/anuragxxd/conquest)
+([`tests/integration/conquest/`](https://github.com/elixir-cloud-aai/prowes/tree/dev/tests/integration/conquest),
+job Integration (Conquest)) runs Conquest on a kind cluster, as Conquest
+runs only on Kubernetes: its runner and the jobs of the workflows (tasks of
+its own TES) are Pods there. `setup.sh` applies `cluster.yaml` (namespace
+`conquest`, PostgreSQL, an S3 server, versitygw, and their Secrets, with
+fixed test credentials) and installs Conquest's chart from the commit of
+its `master` branch that `setup.sh` names (Conquest publishes no chart and
+no releases), with the images of that commit, pinned by digest
+(`values.yaml`). Conquest's API is served at a node port of the cluster's
+node; proWES, its worker and the fake WES join kind's Docker network
+(`kind`) to reach it. The test creates runs of the Snakefiles of the
+WESkit test: one that completes (its run log, its task at Conquest and
+the run list), one that fails (`EXECUTOR_ERROR`), and one that is canceled
+while it runs (also at Conquest, whose runner must be gone). Run it from
+the repository root, with kind, kubectl and helm:
+
+```bash
+export KUBECONFIG="${PWD}/.kubeconfig"
+kind create cluster --name prowes-conquest
+tests/integration/conquest/setup.sh
+export COMPOSE_FILE=docker-compose.yaml:tests/smoke/compose.yaml:tests/integration/conquest/compose.yaml
+export COMPOSE_PROJECT_NAME=prowes-integration-conquest
+docker compose up -d --build --wait --wait-timeout 300
+tests/integration/conquest/check.sh
+docker compose down --volumes
+kind delete cluster --name prowes-conquest
+```
+
+The first run pulls Conquest's Snakemake runner and task images (about
+900 MB each), which takes a few minutes. Dependabot updates none of
+Conquest's images, nor PostgreSQL's and versitygw's in `cluster.yaml`: to
+move to another Conquest commit, set it in `setup.sh` and the digests of
+its `sha-<commit>` images in `values.yaml`.
+
+Where Conquest differs from WES 1.1.0, the test accommodates it:
+
+- It runs workflows only from GitHub repositories
+  (`https://github.com/<org>/<repo>`), which it clones, and checks out the
+  commit of the workflow engine parameter `revision`; `snakefile` names
+  the Snakefile in the repository. The test's runs name this repository
+  and a commit of its `dev` branch with the Snakefiles
+  (`WORKFLOW_REVISION` of `check.sh`): commits of pull requests, e.g., of
+  forks, aren't in a clone of the repository.
+- Its service info has none of the fields of the GA4GH service info (`id`,
+  `name`, `type`, `organization`, `version`), only the WES fields; it
+  reports `supported_wes_versions: ["1.1.0"]` but no `type.version`. Its
+  entry in the config overlay states the version with the label
+  `wes.version: "1.1.0"` (see [WES versions](wes-versions.md)).
+- It takes the version of Snakemake as the version of the workflow type
+  (`SMK`, `9.17.3`), which the config overlay adds to proWES's
+  `workflow_type_versions`.
+- Its run logs have no exit code and no outputs, and `stdout` is an `s3://`
+  URL of its object store; the test checks the exit code of the run's task
+  at Conquest (`GET /runs/{run_id}/tasks`).
+
 ### WES implementations not covered
 
 These WES implementations were checked for the integration test but can't
@@ -453,6 +512,9 @@ made by hand instead:
 - MongoDB minor and major versions (patches still come).
 - WESkit of the integration test, built from the commit of a release and
   its base image's digest (see [WESkit](#weskit)).
+- Conquest of the integration test: the commit of its chart and the
+  digests of its images, and the images of PostgreSQL and versitygw (see
+  [Conquest](#conquest)).
 - uv's pin in `.readthedocs.yaml`, which must be the version that `uv.lock`
   locks (`tests/test_readthedocs.py` fails otherwise).
 

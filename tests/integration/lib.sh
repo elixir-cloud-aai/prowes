@@ -67,13 +67,15 @@ print(json.dumps({"status": status, "body": json.loads(body)}))
 }
 
 # Print the version of the backend and the WES versions of its service info,
-# to the job summary too in CI; checks that it is a WES
+# to the job summary too in CI; checks that it lists supported WES versions
+# (a service info without `type`, which isn't a GA4GH service info, is
+# reported as such)
 report_versions() {
   local info summary
   info="$(backend GET /service-info)"
-  jq -e '.status == 200 and .body.type.artifact == "wes"' <<< "${info}" > /dev/null \
+  jq -e '.status == 200 and (.body.supported_wes_versions | length > 0)' <<< "${info}" > /dev/null \
     || { echo "::error::${backend_name}: no service info of a WES"; echo "${info}"; return 1; }
-  summary="$(jq -r --arg name "${backend_name}" '.body | "\($name) \(.version) reports WES version \(.type.version) (`type.version`), supported WES versions \(.supported_wes_versions | join(", ")) (`supported_wes_versions`)"' <<< "${info}")"
+  summary="$(jq -r --arg name "${backend_name}" '.body | "\($name) \(.version // "(no version)") reports WES version \(.type.version // "none (no `type`)") (`type.version`), supported WES versions \(.supported_wes_versions | join(", ")) (`supported_wes_versions`)"' <<< "${info}")"
   echo "${summary}"
   if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
     echo "${summary}" >> "${GITHUB_STEP_SUMMARY}"

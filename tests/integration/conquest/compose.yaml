@@ -1,0 +1,45 @@
+# Compose override for the integration test against Conquest (`check.sh`
+# of this directory, job `integration` of `.github/workflows/ci.yml`):
+# proWES forwards runs to Conquest, a real WES implementation, instead of
+# the fake WES of the smoke test. Conquest runs on a kind cluster, which
+# `setup.sh` sets up first; the app, the Celery worker and the fake WES
+# (which the scripts use to reach Conquest, and which stays the identity
+# provider) join the cluster's Docker network (`kind`, created by kind)
+# and reach Conquest at the node port of the cluster's node. Use it on top
+# of the smoke test's override:
+#
+#   export COMPOSE_FILE=docker-compose.yaml:tests/smoke/compose.yaml:tests/integration/conquest/compose.yaml
+#   export COMPOSE_PROJECT_NAME=prowes-integration-conquest
+#   docker compose up -d --build --wait --wait-timeout 300
+#
+# Relative paths are resolved against the directory of the first file, i.e.,
+# the repository root
+
+# Settings of the app and the Celery worker
+x-integration: &integration
+  environment:
+    FOCA_CONFIG_OVERLAY: /integration/config.yaml
+    REQUESTS_CA_BUNDLE: /certs/ca.pem
+  volumes:
+    - ./tests/integration/conquest:/integration:ro
+    - smoke-certs-data:/certs:ro
+  networks:
+    - default
+    - kind
+
+services:
+
+  prowes:
+    <<: *integration
+
+  prowes-worker:
+    <<: *integration
+
+  fake-wes:
+    networks:
+      - default
+      - kind
+
+networks:
+  kind:
+    external: true

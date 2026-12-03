@@ -1,0 +1,36 @@
+# Config overlay for the integration test against Conquest (`compose.yaml`
+# of this directory): runs go to Conquest, the one WES instance of the
+# backend list, at the node port of the kind cluster's node (`setup.sh`),
+# over HTTP (`url_schemes`), with the WES API at the path of the WES
+# specification. Conquest's service info has no `type` (it isn't a GA4GH
+# service info), so the label `wes.version` states its WES version, which
+# it lists in `supported_wes_versions`. The Celery worker polls it every
+# second. The fake WES of the smoke test (`../../smoke/fake_wes.py`, not a
+# backend here) is the identity provider whose access tokens proWES
+# requires, as in the smoke test (`../../smoke/config.yaml`); proWES has no
+# credentials for Conquest, which requires none (#182). proWES accepts the
+# workflow type of the test's workflows (Snakemake, `SMK`, at the version
+# of Snakemake that Conquest runs, as Conquest takes it)
+service_info:
+  service:
+    workflow_type_versions:
+      SMK:
+        workflow_type_version:
+          - "9.17.3"
+security:
+  auth:
+    issuers:
+      - https://fake-wes/oidc/
+    audience:
+      - prowes-smoke
+custom:
+  post_runs:
+    polling_wait: 1
+  wes:
+    backends:
+      - type: ga4gh-wes
+        url: http://prowes-conquest-control-plane:30080
+        url_schemes:
+          - http
+        labels:
+          wes.version: "1.1.0"
