@@ -1,0 +1,46 @@
+# Values of Conquest's chart for the integration test against Conquest
+# (`setup.sh` of this directory), on top of the chart's defaults: the images
+# of the chart's commit (`CONQUEST_COMMIT` of `setup.sh`), pinned by digest;
+# the database, the S3 server and the Secrets of `cluster.yaml`; runs in
+# emptyDir workspaces with task data staged through S3 (the chart's
+# default), with requests that fit a CI runner; Snakemake (9.17.3) and
+# miniwdl, their tasks on Conquest's own TES on the cluster; no federation
+conquest:
+  image:
+    repository: docker.io/anurag1201/conquest
+    tag: sha-3147d10@sha256:19e98326ee945ad16183d609f2ca4ab091fc59dc01b8228b49bea25664591488
+    pullPolicy: IfNotPresent
+  runnerImage:
+    repository: docker.io/anurag1201/conquest-nf-24.10.4-runner
+    tag: sha-3147d10@sha256:775234c628ee489536deaa5ab12c85117913455330dfb769bb7111482ae1f2e8
+  wdlRunnerImage:
+    repository: docker.io/anurag1201/conquest-wdl-runner
+    tag: sha-3147d10@sha256:d7feef311627ee7ebd9b6b803640dec7f397585aa03c2fe540d1e4d168c7cecb
+  snakemakeRunnerImage:
+    repository: docker.io/anurag1201/conquest-smk-9.17.3-runner
+    tag: sha-3147d10@sha256:4cedc5ff6f9083f3a15f83e5c7ba75f42aae24f825e2b5a790e15513e74e3f68
+  snakemakeTaskImage:
+    repository: docker.io/anurag1201/conquest-smk-9.17.3-task
+    tag: sha-3147d10@sha256:211f63fa37b5154e062eb68da1a78c2299c15c10c22bfae1a3ede20610546cc2
+  # Only the versions above
+  nextflowRunnerImages: {}
+  snakemakeRunnerImages: {}
+  snakemakeTaskImages: {}
+  snakemakeDefaultJobs: 2
+  snakemakeDefaultDiskMB: 512
+  runnerEphemeralStorageRequest: 1Gi
+  runnerEphemeralStorageLimit: 4Gi
+  env:
+    CONQUEST_HTTP_ADDR: ":8080"
+    CONQUEST_S3_BUCKET: conquest
+    CONQUEST_S3_ENDPOINT: http://s3.conquest.svc.cluster.local:7070
+    CONQUEST_S3_REGION: us-east-1
+    CONQUEST_LAYOUT_VERSION: v1
+    CONQUEST_SERVICE_ACCOUNT: conquest
+    CONQUEST_RECONCILER_INTERVAL: 2s
+  # Reached by proWES at the node of the kind cluster (`setup.sh` fixes the
+  # node port)
+  service:
+    type: NodePort
+    port: 80
+    targetPort: 8080
