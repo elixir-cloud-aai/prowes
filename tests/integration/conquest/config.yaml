@@ -8,7 +8,7 @@
 # second. The fake WES of the smoke test (`../../smoke/fake_wes.py`, not a
 # backend here) is the identity provider whose access tokens proWES
 # requires, as in the smoke test (`../../smoke/config.yaml`); proWES has no
-# credentials for Conquest, which requires none (#182). proWES accepts the
+# credentials for Conquest, which requires none (`auth: none`, #182). proWES accepts the
 # workflow types of the test's workflows: Snakemake (`SMK`, at the version
 # of Snakemake that Conquest runs, as Conquest takes it) and WDL 1.0
 service_info:
@@ -33,6 +33,7 @@ custom:
     backends:
       - type: ga4gh-wes
         url: http://prowes-conquest-control-plane:30080
+        auth: none
         url_schemes:
           - http
         labels:
