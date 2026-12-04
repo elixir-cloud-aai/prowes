@@ -4,8 +4,8 @@ description: >-
   proWES, a gateway for the GA4GH Workflow Execution Service API by ELIXIR
   On-Cloud, with its Celery worker, a MongoDB database and a RabbitMQ broker
 type: application
-# Placeholders: releases will set `version` and `appVersion` from the tag
-# (`vX.Y.Z`), once the repository has a release workflow (#116)
+# Placeholders: the release workflow (`.github/workflows/release.yml`) sets
+# `version` and `appVersion` of the packaged chart from the tag (`vX.Y.Z`)
 version: 0.0.0
 # `appVersion` is the default image tag, so the chart in the repository
 # deploys the `dev` image (of the latest commit on `dev`) unless `prowes.tag`

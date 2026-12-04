@@ -1,0 +1,654 @@
+# Release when a version tag (`vX.Y.Z`, or `vX.Y.ZaN`, `vX.Y.ZbN`,
+# `vX.Y.ZrcN` for pre-releases) is pushed, following the release pattern of
+# the organization (as in tes-authz):
+#
+# - `prepare`: check the tag (annotated, signature verified by GitHub), the
+#   commit (on `main`, CI passed for a push of it to `dev`) and the citation
+#   metadata (`CITATION.cff`: the release version and date) with the shared
+#   action `elixir-cloud-aai/.github/actions/check-release`; check the
+#   curated release notes (`docs/releases/<version>.md`) with the shared
+#   action `publish-release` (`check-only`) and that the dependencies are
+#   releases (`scripts/check_release_pins.py`); then package the Helm chart
+#   (the release version as `version` and `appVersion`, its SemVer form as
+#   the chart version) and record its file name and SHA-256.
+# - `push`: build the image of the release commit (with SBOM and provenance
+#   attestations) and push it by digest, untagged; check that the app
+#   reports the release version.
+# - `scan`: scan exactly that digest for vulnerabilities, in a job of its
+#   own, without the release credentials and signing identity.
+# - `release-image`: only then attest the image's build provenance, sign it
+#   (Sigstore keyless signing) and tag it with the version.
+# - `release-chart`: push the chart (the one `prepare` packaged, checked by
+#   its SHA-256) to `oci://ghcr.io/<owner>/charts`, attest and sign it there
+#   and as a file (Sigstore bundle `<chart>.tgz.sigstore.json`).
+# - `notify`: register the tagged image at Pubgrade, once the repository is
+#   registered there (as in proTES and tesk-api).
+# - `publish`: create the GitHub release with the curated notes followed by
+#   GitHub's generated notes, with the chart and its Sigstore bundle
+#   attached (shared action `publish-release`); a pre-release until 1.0.0.
+#
+# `push`, `release-image`, `release-chart` and (once the repository is
+# registered at Pubgrade) `notify` each need approval in the `release`
+# environment (required reviewer, Docker Hub secrets `DOCKERHUB_LOGIN` and
+# `DOCKERHUB_TOKEN`). Released images and charts don't change: re-running
+# all jobs builds a new digest, but `push` stops before building if the
+# version tag of the image exists, and `release-chart` stops if the chart
+# version is published; re-running failed jobs reuses the digest and the
+# chart of the earlier attempt. `prepare` fails if a published release of
+# the tag exists already. The tag is the only source of the version: it is
+# passed to the image build (the Docker build gets no Git metadata) and set
+# as the chart's `version` and `appVersion` (the chart's default image
+# tag). Nothing is tagged `latest`. Release commits are commits of `dev`
+# (the default branch) that a maintainer fast-forwarded `main` to before
+# tagging. See "Versioning and releases" in `docs/development.md`.
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+# Fully qualified (`docker.io/`), as the attestation needs it. The Docker Hub
+# organization is the repository variable `DOCKERHUB_ORG` (by default
+# `elixircloud`), as in `ci.yml` and `scan.yml`, so that forks can publish to
+# their own organization (set it in the fork before pushing a test tag)
+env:
+  IMAGE_NAME: docker.io/${{ vars.DOCKERHUB_ORG || 'elixircloud' }}/prowes
+
+# One run per tag, so that a run waiting for approval is not cancelled by
+# the run of another tag
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Prepare release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read # read the CI runs of the release commit
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      sha: ${{ steps.release.outputs.sha }}
+      chart_version: ${{ steps.version.outputs.chart_version }}
+      chart_file: ${{ steps.chart.outputs.file }}
+      chart_sha256: ${{ steps.chart.outputs.sha256 }}
+    steps:
+      # For the scripts, the chart and the release notes; check-release
+      # itself reads everything from the GitHub API
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The tag (annotated, signature verified by GitHub, pointing to the
+      # commit of the run), the commit (on `main`, CI passed for a push of
+      # it to `dev`) and `CITATION.cff` (the release version and a release
+      # date). The package version is the tag (setuptools-scm), so there is
+      # no other version to compare. Guards against accidental releases; the
+      # `release` environment's protection rules (required reviewer) are what
+      # actually control publishing
+      - name: Check release tag and commit
+        id: release
+        uses: elixir-cloud-aai/.github/actions/check-release@dcd7fa1486ed33b3d7f680d00510de71bfbfb82e # v1.3.0
+      # The GitHub release (`publish`) starts with the curated notes of the
+      # tagged commit, so they must exist and be in the organization's
+      # format before anything is published; also checks that no published
+      # release of the tag exists
+      - name: Check release notes
+        uses: elixir-cloud-aai/.github/actions/publish-release@dcd7fa1486ed33b3d7f680d00510de71bfbfb82e # v1.3.0
+        with:
+          notes: docs/releases/${{ steps.release.outputs.version }}.md
+          commit: ${{ steps.release.outputs.sha }}
+          check-only: "true"
+      # The package version is the tag in its PEP 440 form, so only that form
+      # is released (check-release also accepts, e.g., `1.0.0-rc1`, which
+      # the app would report as `1.0.0rc1`); the chart version is its SemVer
+      # form (`X.Y.Z-rcN`), as Helm requires
+      - name: Derive chart version
+        id: version
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          pattern='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)((a|b|rc)(0|[1-9][0-9]*))?$'
+          if [[ ! "${VERSION}" =~ ${pattern} ]]; then
+              echo "::error::Version '${VERSION}' is not X.Y.Z, X.Y.ZaN, X.Y.ZbN or X.Y.ZrcN: tag a new version in this form"
+              exit 1
+          fi
+          chart_version="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[3]}"
+          if [[ -n "${BASH_REMATCH[4]}" ]]; then
+              chart_version+="-${BASH_REMATCH[4]}"
+          fi
+          echo "chart_version=${chart_version}" >> "${GITHUB_OUTPUT}"
+      # For `scripts/check_release_pins.py` and `scripts/chart_readme.py`
+      # (standard library only); the Python version of `ci.yml`. Only after
+      # the tag and the commit are checked, so that no code of an unchecked
+      # commit runs
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      # Temporary pins to development versions (e.g., a FOCA commit, to test
+      # unreleased changes) must be replaced by releases first; this applies
+      # to every tag, pre-releases included
+      - name: Check that dependencies are releases
+        run: python scripts/check_release_pins.py
+      # Dependabot updates the action, but not this version: bump it by hand,
+      # also in `release-chart` and in the jobs `chart`, `chart-install` and
+      # `integration` of `ci.yml`
+      - name: Set up Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v3.22.1
+      # `version` is the chart version, `appVersion` the release version,
+      # which is the default image tag. The package includes the library
+      # chart foca-common (the version locked in `Chart.lock`, checked
+      # against its digest), so that it installs without access to its
+      # repository. The chart is packaged from a copy whose README links to
+      # the docs and files of the release instead of the latest docs and
+      # branch `dev` (see `scripts/chart_readme.py`; fails if any link to a
+      # version that moves is left)
+      - name: Package chart
+        id: chart
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          CHART_VERSION: ${{ steps.version.outputs.chart_version }}
+        run: |
+          helm dependency build deployment
+          (cd deployment && sha256sum -c charts.sha256)
+          chart="$(mktemp -d)/prowes"
+          cp -R deployment "${chart}"
+          # The default image is the published one, without the registry
+          # (`docker.io/`) as in `values.yaml`, also in forks that publish
+          # to another organization (`DOCKERHUB_ORG`); `values.yaml` is
+          # rewritten (by yq) only then
+          image="${IMAGE_NAME#docker.io/}"
+          if [[ "$(yq .prowes.image "${chart}/values.yaml")" != "${image}" ]]; then
+              IMAGE="${image}" yq -i '.prowes.image = strenv(IMAGE)' "${chart}/values.yaml"
+          fi
+          python scripts/chart_readme.py "${chart}/README.md" "v${VERSION}"
+          # With the values that users must pass (e.g., the Secret of
+          # MongoDB's credentials), so that the templates render as
+          # installed (left out of the package by `.helmignore`)
+          helm lint "${chart}" --strict -f deployment/ci/test-values.yaml
+          helm package "${chart}" \
+              --version "${CHART_VERSION}" --app-version "${VERSION}" -d dist
+          package="dist/prowes-${CHART_VERSION}.tgz"
+          # The packaged README is the checked one
+          tar -xzOf "${package}" prowes/README.md | cmp - "${chart}/README.md"
+          # The library chart is packaged with it, in the locked version
+          library="$(tar -xzOf "${package}" prowes/charts/foca-common/Chart.yaml \
+              | yq .version)"
+          [[ "${library}" == "$(yq '.dependencies[0].version' deployment/Chart.lock)" ]]
+          # The default image is the published one, tagged by `appVersion`
+          [[ "$(tar -xzOf "${package}" prowes/values.yaml | yq .prowes.image)" \
+              == "${image}" ]]
+          [[ "$(tar -xzOf "${package}" prowes/values.yaml | yq .prowes.tag)" \
+              == "" ]]
+          [[ "$(tar -xzOf "${package}" prowes/Chart.yaml | yq .appVersion)" \
+              == "${VERSION}" ]]
+          # For `release-chart` and `publish` to check the downloaded chart
+          echo "file=${package#dist/}" >> "${GITHUB_OUTPUT}"
+          echo "sha256=$(sha256sum "${package}" | cut -d ' ' -f 1)" >> "${GITHUB_OUTPUT}"
+      - name: Upload chart
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: chart
+          path: dist/
+          if-no-files-found: error
+          # Re-runs of all jobs replace the chart of the earlier attempt
+          overwrite: true
+
+  # Builds the image of the release commit once and pushes it by digest only
+  # (untagged, with SBOM and provenance attestations), for `scan` to scan and
+  # `release-image` to sign and tag; checks that the app reports the release
+  # version. Digests of runs that fail (or fail the scan) are never signed or
+  # tagged, but stay on Docker Hub, untagged
+  push:
+    name: Push release image
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Docker Hub secrets (required reviewer)
+    environment: release
+    permissions:
+      contents: read
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      # The commit checked by `prepare`; release tags cannot be moved (tag
+      # ruleset)
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.prepare.outputs.sha }}
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # OCI labels with the version, commit and source; `tags` only sets the
+      # version label (the image is tagged by digest in `release-image`,
+      # after the scan)
+      - name: Generate image labels
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.IMAGE_NAME }}
+          flavor: latest=false
+          tags: type=raw,value=${{ needs.prepare.outputs.version }}
+      - name: Log in to Docker Hub
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_LOGIN }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      # Released images don't change: if the version tag exists (e.g., when
+      # re-running all jobs of a release), stop before building
+      - name: Check that the version isn't released yet
+        run: |
+          # The digest of the version tag, if it exists; errors other than
+          # "not found" stop the run, so that it never passes by mistake
+          status=0
+          output="$(docker buildx imagetools inspect "${IMAGE_NAME}:${VERSION}" \
+              --format '{{ json .Manifest }}' 2>&1)" || status=$?
+          current=""
+          if [[ "${status}" == 0 ]]; then
+              current="$(jq -r .digest <<< "${output}")"
+          elif ! grep -qiE 'not found|manifest unknown' <<< "${output}"; then
+              echo "::error::Cannot check whether ${IMAGE_NAME}:${VERSION} exists: ${output}"
+              exit 1
+          fi
+          if [[ -n "${current}" ]]; then
+              echo "::error::${IMAGE_NAME}:${VERSION} exists already (${current}); release a new version instead"
+              exit 1
+          fi
+      # The version is passed to the build, which gets no Git metadata
+      # (setuptools-scm, see `Dockerfile`)
+      - name: Build and push image by digest
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          outputs: type=image,name=${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true
+          sbom: true
+          provenance: mode=max
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: SETUPTOOLS_SCM_PRETEND_VERSION=${{ needs.prepare.outputs.version }}
+      - name: Check app version of image
+        env:
+          IMAGE: ${{ env.IMAGE_NAME }}@${{ steps.push.outputs.digest }}
+        run: |
+          actual="$(docker run --rm --entrypoint python "${IMAGE}" \
+              -c "from importlib.metadata import version; print(version('pro-wes'))")"
+          if [[ "${actual}" != "${VERSION}" ]]; then
+              echo "::error::Image reports version '${actual}', expected '${VERSION}'"
+              exit 1
+          fi
+
+  # Scans exactly the pushed digest (public, so pulling it needs no login)
+  # with Trivy (shared action `elixir-cloud-aai/.github/actions/scan-image`;
+  # fails on fixable critical and high vulnerabilities, except those
+  # accepted in `.trivyignore.yaml`, and on pip), so that vulnerabilities
+  # published since CI scanned the commit block the release. Kept apart from
+  # the other jobs, so that Trivy never runs next to the Docker Hub
+  # credentials, the `contents: write` token and the signing identity. CI
+  # uploads the results to code scanning
+  scan:
+    name: Scan release image
+    needs: [prepare, push]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      # For `.trivyignore.yaml` of the release commit
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.prepare.outputs.sha }}
+      - name: Check image digest
+        env:
+          DIGEST: ${{ needs.push.outputs.digest }}
+        run: |
+          if [[ ! "${DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "::error::Invalid image digest '${DIGEST}'"
+              exit 1
+          fi
+      - name: Scan image
+        uses: elixir-cloud-aai/.github/actions/scan-image@dcd7fa1486ed33b3d7f680d00510de71bfbfb82e # v1.3.0
+        with:
+          image: ${{ env.IMAGE_NAME }}@${{ needs.push.outputs.digest }}
+          category: release
+          upload: "false"
+          fail-on-pip: "true"
+
+  # Attests the build provenance of the scanned digest, signs it, and tags
+  # it with the version
+  release-image:
+    name: Release image
+    needs: [prepare, push, scan]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: release
+    permissions:
+      contents: read
+      id-token: write # Sigstore signing certificates
+      attestations: write # GitHub artifact attestations
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      DIGEST: ${{ needs.push.outputs.digest }}
+    steps:
+      - name: Check image digest
+        run: |
+          if [[ ! "${DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "::error::Invalid image digest '${DIGEST}'"
+              exit 1
+          fi
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Log in to Docker Hub
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_LOGIN }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      # Released images don't change: a version tag of another digest stops
+      # the run before this digest is attested and signed (the same digest,
+      # e.g., when re-running failed jobs, is fine)
+      - name: Check the version tag
+        run: |
+          status=0
+          output="$(docker buildx imagetools inspect "${IMAGE_NAME}:${VERSION}" \
+              --format '{{ json .Manifest }}' 2>&1)" || status=$?
+          current=""
+          if [[ "${status}" == 0 ]]; then
+              current="$(jq -r .digest <<< "${output}")"
+          elif ! grep -qiE 'not found|manifest unknown' <<< "${output}"; then
+              echo "::error::Cannot check whether ${IMAGE_NAME}:${VERSION} exists: ${output}"
+              exit 1
+          fi
+          if [[ -n "${current}" && "${current}" != "${DIGEST}" ]]; then
+              echo "::error::${IMAGE_NAME}:${VERSION} already points to ${current}; release a new version instead"
+              exit 1
+          fi
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE_NAME }}
+          subject-digest: ${{ env.DIGEST }}
+          push-to-registry: true
+          # No artifact metadata storage record (needs another permission)
+          create-storage-record: false
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      # The signature covers the digest, and so every tag of it
+      - name: Sign image
+        run: cosign sign --yes "${IMAGE_NAME}@${DIGEST}"
+      # The version tag points to the checked, scanned and signed digest
+      - name: Tag image
+        run: |
+          tag="${IMAGE_NAME}:${VERSION}"
+          docker buildx imagetools create --tag "${tag}" "${IMAGE_NAME}@${DIGEST}"
+          actual="$(docker buildx imagetools inspect "${tag}" \
+              --format '{{ json .Manifest }}' | jq -r .digest)"
+          if [[ "${actual}" != "${DIGEST}" ]]; then
+              echo "::error::${tag} points to ${actual}, expected ${DIGEST}"
+              exit 1
+          fi
+
+  # Pushes the chart that `prepare` packaged to the OCI registry
+  # `ghcr.io/<owner>/charts` (`elixir-cloud-aai` upstream, the fork's owner
+  # in forks), attests and signs it there (by digest), and attests and signs
+  # the file too, for the copy attached to the GitHub release (Sigstore
+  # bundle, uploaded as the artifact `chart-signature` for `publish`). After
+  # `release-image`, as the chart's default image is the released one
+  release-chart:
+    name: Release chart
+    needs: [prepare, release-image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: read
+      packages: write # push the chart, its attestation and signature to GHCR
+      id-token: write # Sigstore signing certificates
+      attestations: write # GitHub artifact attestations
+    env:
+      VERSION: ${{ needs.prepare.outputs.chart_version }}
+      FILE: ${{ needs.prepare.outputs.chart_file }}
+      SHA256: ${{ needs.prepare.outputs.chart_sha256 }}
+    steps:
+      - name: Download chart
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: chart
+          path: dist/
+      # Any job of the run can overwrite artifacts with the run's token, so
+      # the artifact must be exactly the chart that `prepare` packaged: a
+      # single file with the name and checksum of `prepare`. Hidden files
+      # count too, so that nothing else is in `dist/`
+      - name: Check chart
+        run: |
+          if [[ ! "${FILE}" =~ ^prowes-[0-9A-Za-z.+-]+\.tgz$ ]]; then
+              echo "::error::Invalid chart file name '${FILE}'"
+              exit 1
+          fi
+          if [[ ! "${SHA256}" =~ ^[0-9a-f]{64}$ ]]; then
+              echo "::error::Invalid chart checksum '${SHA256}'"
+              exit 1
+          fi
+          shopt -s nullglob dotglob
+          files=(dist/*)
+          if [[ "${#files[@]}" -ne 1 || "${files[0]}" != "dist/${FILE}" ]]; then
+              echo "::error::Expected one chart in dist/, found: ${files[*]}"
+              exit 1
+          fi
+          echo "${SHA256}  ${files[0]}" | sha256sum --check --strict
+      # OCI references must be lowercase, owners need not be
+      - name: Determine chart repository
+        id: repository
+        env:
+          OWNER: ${{ github.repository_owner }}
+        run: echo "name=ghcr.io/${OWNER,,}/charts" >> "${GITHUB_OUTPUT}"
+      # The same Helm version as in `prepare`
+      - name: Set up Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v3.22.1
+      - name: Log in to GHCR
+        env:
+          ACTOR: ${{ github.actor }}
+          TOKEN: ${{ github.token }}
+        run: |
+          helm registry login ghcr.io --username "${ACTOR}" --password-stdin <<< "${TOKEN}"
+      # Published charts are never overwritten: continue only if GHCR
+      # reports the version as not found, or, before the first published
+      # release (the package doesn't exist yet), denies access to it; fail on
+      # any other error (as foca-common's release in FOCA). The matching of
+      # Helm's error messages is best-effort: if they change, the check fails
+      # closed. If the chart of this version is published already (e.g., a
+      # re-run after a later step of this job failed), release a new version
+      - name: Check that the chart version isn't released yet
+        env:
+          REPOSITORY: ${{ steps.repository.outputs.name }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if output="$(helm show chart "oci://${REPOSITORY}/prowes" --version "${VERSION}" 2>&1)"; then
+              echo "::error::Chart prowes ${VERSION} is published already; release a new version instead"
+              exit 1
+          fi
+          echo "${output}"
+          if grep -q ': not found' <<< "${output}"; then
+              exit 0
+          fi
+          published="$(gh release list --exclude-drafts --limit 1 --json tagName --jq length)"
+          if [[ "${published}" == 0 ]] && grep -qi 'denied' <<< "${output}"; then
+              echo "First release: the package does not exist yet"
+              exit 0
+          fi
+          echo "::error::Cannot check whether chart prowes ${VERSION} is published"
+          exit 1
+      - name: Push chart
+        id: push
+        env:
+          REPOSITORY: ${{ steps.repository.outputs.name }}
+        run: |
+          if ! output="$(helm push "dist/${FILE}" "oci://${REPOSITORY}" 2>&1)"; then
+              echo "${output}"
+              exit 1
+          fi
+          echo "${output}"
+          digest="$(sed -n 's/^Digest: \(sha256:[0-9a-f]\{64\}\)$/\1/p' <<< "${output}")"
+          if [[ -z "${digest}" ]]; then
+              echo "::error::Could not find the digest of the pushed chart"
+              exit 1
+          fi
+          echo "digest=${digest}" >> "${GITHUB_OUTPUT}"
+      # The attestation and the signature are pushed next to the chart, with
+      # Docker's credentials (Helm's are separate)
+      - name: Log in to GHCR (Docker)
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Attest chart provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.repository.outputs.name }}/prowes
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+          # No artifact metadata storage record (needs another permission)
+          create-storage-record: false
+      # For the file attached to the GitHub release (stored by GitHub)
+      - name: Attest chart file provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/${{ needs.prepare.outputs.chart_file }}
+          create-storage-record: false
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Sign chart
+        env:
+          REPOSITORY: ${{ steps.repository.outputs.name }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: cosign sign --yes "${REPOSITORY}/prowes@${DIGEST}"
+      # A Sigstore bundle of the file, attached to the GitHub release
+      - name: Sign chart file
+        run: |
+          mkdir signature
+          cosign sign-blob --yes --bundle "signature/${FILE}.sigstore.json" "dist/${FILE}"
+      - name: Upload chart signature
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: chart-signature
+          path: signature/
+          if-no-files-found: error
+          overwrite: true
+      - name: Log out of GHCR
+        if: always()
+        run: helm registry logout ghcr.io || true
+
+  # Registers the released image at Pubgrade, so that deployments with a
+  # Pubgrade sidecar can follow proWES releases (as in proTES and
+  # tesk-api). Runs only once the repository is registered there: the
+  # repository (or organization) variables `PUBGRADE_URL` and
+  # `PUBGRADE_REPOSITORY_ID` are set; `PUBGRADE_URL` alone is an
+  # organization variable and gates nothing. Only repository and
+  # organization variables are visible to the job's `if:`, which is
+  # evaluated before the job enters its environment, and a check in a step
+  # would leave every release of an unregistered repository waiting for an
+  # approval that serves nothing. With the identifier set, the step fails if
+  # the secret `PUBGRADE_TOKEN` is missing, or the identifier or token is
+  # invalid. See "Versioning and releases" in `docs/development.md`
+  notify:
+    name: Notify Pubgrade
+    needs: [prepare, release-image]
+    if: vars.PUBGRADE_URL != '' && vars.PUBGRADE_REPOSITORY_ID != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release
+    permissions: {}
+    steps:
+      # The tag `release-image` pushed, without `docker.io/`, the form
+      # Pubgrade and its sidecars expect (as in tesk-api)
+      - name: Notify Pubgrade
+        uses: elixir-cloud-aai/Pubgrade/actions/notify@344a58adc1c871135f86c404eb33ed91011886ad # v0.3.0
+        with:
+          url: ${{ vars.PUBGRADE_URL }}
+          repository-id: ${{ vars.PUBGRADE_REPOSITORY_ID }}
+          token: ${{ secrets.PUBGRADE_TOKEN }}
+          image: ${{ vars.DOCKERHUB_ORG || 'elixircloud' }}/prowes:${{ needs.prepare.outputs.version }}
+          git-tag: ${{ github.ref_name }}
+
+  # Creates the GitHub release of the tag once the image and the chart are
+  # released: the curated notes of the tagged commit
+  # (`docs/releases/<version>.md`), then GitHub's generated notes under
+  # `## Commits`, with the `**Full Changelog**` line last; a pre-release for
+  # versions below 1.0.0 and for alpha, beta and release candidate versions.
+  # The chart and its Sigstore bundle are attached: the release is created
+  # as a draft, gets them and is published last (also for immutable
+  # releases). No environment: it needs no secrets, only `contents: write`.
+  # The tag must still point to the release commit. One at a time, so that
+  # the latest release is decided in order
+  publish:
+    name: Publish release
+    needs: [prepare, release-chart]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: ${{ github.workflow }}-publish-release
+      cancel-in-progress: false
+    permissions:
+      contents: write # create the release
+    env:
+      FILE: ${{ needs.prepare.outputs.chart_file }}
+      SHA256: ${{ needs.prepare.outputs.chart_sha256 }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.prepare.outputs.sha }}
+      - name: Download chart
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: chart
+          path: dist/
+      # As in `release-chart`: exactly the chart that `prepare` packaged
+      - name: Check chart
+        run: |
+          if [[ ! "${FILE}" =~ ^prowes-[0-9A-Za-z.+-]+\.tgz$ ]]; then
+              echo "::error::Invalid chart file name '${FILE}'"
+              exit 1
+          fi
+          if [[ ! "${SHA256}" =~ ^[0-9a-f]{64}$ ]]; then
+              echo "::error::Invalid chart checksum '${SHA256}'"
+              exit 1
+          fi
+          shopt -s nullglob dotglob
+          files=(dist/*)
+          if [[ "${#files[@]}" -ne 1 || "${files[0]}" != "dist/${FILE}" ]]; then
+              echo "::error::Expected one chart in dist/, found: ${files[*]}"
+              exit 1
+          fi
+          echo "${SHA256}  ${files[0]}" | sha256sum --check --strict
+      # Into `dist/` after the check, which allows only the chart there
+      - name: Download chart signature
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: chart-signature
+          path: dist/
+      - name: Create release
+        uses: elixir-cloud-aai/.github/actions/publish-release@dcd7fa1486ed33b3d7f680d00510de71bfbfb82e # v1.3.0
+        with:
+          notes: docs/releases/${{ needs.prepare.outputs.version }}.md
+          commit: ${{ needs.prepare.outputs.sha }}
+          assets: |
+            dist/${{ needs.prepare.outputs.chart_file }}
+            dist/${{ needs.prepare.outputs.chart_file }}.sigstore.json
