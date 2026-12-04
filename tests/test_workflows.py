@@ -136,15 +136,35 @@ def test_check_names_of_matrix() -> None:
     assert _check_names({"name": "Lint"}) == "Lint"
 
 
-def test_docs_list_all_jobs() -> None:
-    """The jobs table of `docs/development.md` lists every job, by name.
+def _docs_jobs(heading: str) -> dict[str, str]:
+    """Read the jobs table of a section of `docs/development.md`.
 
-    Matrix jobs are listed with the names of all their checks.
+    Args:
+        heading: The heading of the section (e.g., `## Continuous integration`).
+
+    Returns:
+        The job names, by job ID, as listed in the section.
     """
     text = (ROOT / "docs" / "development.md").read_text(encoding="utf-8")
-    rows = re.findall(r"^\| `([\w-]+)` \| ([^|]+?) \|", text, re.MULTILINE)
+    section = text.split(f"\n{heading}\n", 1)[1]
+    section = re.split(r"^#{1,4} ", section, maxsplit=1, flags=re.MULTILINE)[0]
+    rows = re.findall(r"^\| `([\w-]+)` \| ([^|]+?) \|", section, re.MULTILINE)
     assert len(rows) == len(dict(rows))
-    assert dict(rows) == {job_id: _check_names(job) for job_id, job in _jobs().items()}
+    return dict(rows)
+
+
+def test_docs_list_all_jobs() -> None:
+    """The jobs tables of `docs/development.md` list every job, by name.
+
+    Matrix jobs are listed with the names of all their checks; the release
+    workflow's jobs have a table of their own.
+    """
+    jobs = _docs_jobs("## Continuous integration")
+    assert jobs == {job_id: _check_names(job) for job_id, job in _jobs().items()}
+    release = _load(WORKFLOWS / "release.yml")["jobs"]
+    assert _docs_jobs("### The release workflow") == {
+        job_id: job["name"] for job_id, job in release.items()
+    }
 
 
 def test_gate_needs_all_jobs() -> None:

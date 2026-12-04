@@ -60,7 +60,7 @@ UNVERSIONED = re.compile(
     re.ASCII | re.IGNORECASE,
 )
 # Guard against tags that would change the paths of the links (e.g., with
-# `/`); the release workflow checks the tag first (`release_version.py`)
+# `/`); the release workflow checks the tag first (check-release)
 SAFE_TAG = re.compile(r"v[0-9]+(?:\.[0-9]+)*[0-9a-z]*", re.ASCII)
 
 
@@ -71,8 +71,9 @@ def chart_version(version: str) -> str:
         version: Release version, e.g., `1.2.3` or `1.2.3rc1`.
 
     Returns:
-        The version in SemVer form, as the chart versions of releases (see
-        `scripts/release_version.py`), e.g., `1.2.3` or `1.2.3-rc1`.
+        The version in SemVer form, as the chart versions of releases (step
+        "Derive chart version" of `.github/workflows/release.yml`), e.g.,
+        `1.2.3` or `1.2.3-rc1`.
     """
     return PRE_RELEASE.sub("-", version, count=1)
 
