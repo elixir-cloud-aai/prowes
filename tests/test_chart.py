@@ -537,6 +537,29 @@ def test_extra_env_credentials_from_secrets(name: str, config: dict[str, Any]) -
     assert _env(_container(docs, APP))[name]["valueFrom"] == EXTRA_ENV["valueFrom"]
 
 
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"custom": None},
+        {"custom": {"wes": None}},
+        {"custom": {"wes": {"backends": None}}},
+        {"custom": "x"},
+    ],
+)
+def test_extra_env_config_without_backends(config: dict[str, Any]) -> None:
+    """`prowes.extraEnv` renders with config sections that hold no backends.
+
+    Args:
+        config: App config of the release.
+    """
+    docs = _render(
+        *WITH_EXTRA_ENV,
+        "--set-json",
+        f"config={json.dumps(config)}",
+    )
+    assert _env(_container(docs, APP))["WES_PASSWORD"] == EXTRA_ENV
+
+
 def test_extra_env_duplicate() -> None:
     """`prowes.extraEnv` must not set a variable twice."""
     env = [{"name": "X", "value": "1"}, {"name": "X", "value": "2"}]

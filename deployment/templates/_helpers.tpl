@@ -163,11 +163,17 @@ port 8080.
 Environment variables with credentials of proWES for WES instances: the
 client secret (`PROWES_CLIENT_SECRET`) and the variables that the `basic` of
 backend entries in `config.custom.wes.backends` name, which `prowes.extraEnv`
-may set from Secrets only (`valueFrom`), never from values.
+may set from Secrets only (`valueFrom.secretKeyRef`), never from values.
+Sections that are no maps (e.g., an empty `wes:`) count as no backends.
 */}}
 {{- define "prowes.credentialEnv" -}}
 {{- $names := list "PROWES_CLIENT_SECRET" -}}
-{{- $backends := dig "custom" "wes" "backends" list (.Values.config | default dict) -}}
+{{- $backends := list -}}
+{{- $custom := get (.Values.config | default dict) "custom" -}}
+{{- $wes := and (kindIs "map" $custom) (get $custom "wes") -}}
+{{- if kindIs "map" $wes -}}
+{{- $backends = get $wes "backends" -}}
+{{- end -}}
 {{- if kindIs "slice" $backends -}}
 {{- range $entry := $backends -}}
 {{- $basic := and (kindIs "map" $entry) (get $entry "basic") -}}
