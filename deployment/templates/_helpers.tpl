@@ -209,7 +209,7 @@ WES instances (`prowes.credentialEnv`) from Secrets only; renders nothing.
 {{- if has $name $names -}}
 {{- fail (printf "prowes.extraEnv sets %s more than once" $name) -}}
 {{- end -}}
-{{- if and (has $name $credentials) (or (hasKey $var "value") (not (get $var "valueFrom"))) -}}
+{{- if and (has $name $credentials) (or (hasKey $var "value") (not (dig "valueFrom" "secretKeyRef" nil $var))) -}}
 {{- fail (printf "prowes.extraEnv must set %s, a credential of WES instances, from a Secret (valueFrom.secretKeyRef), not from a value" $name) -}}
 {{- end -}}
 {{- $names = append $names $name -}}

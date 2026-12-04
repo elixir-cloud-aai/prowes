@@ -214,8 +214,8 @@ prowes:
 
 `prowes.extraEnv` sets them in the app's and the worker's containers.
 Rendering fails if `PROWES_CLIENT_SECRET`, or a variable that the `basic` of
-an entry in `config.custom.wes.backends` names, is set from a value instead
-of a Secret (`valueFrom`), so that credentials never end up in the values or
+an entry in `config.custom.wes.backends` names, is set from anything but a
+Secret (`valueFrom.secretKeyRef`), so that credentials never end up in the values or
 the release. The
 app's pods don't start without the variables that the entries need (the
 worker's start, but fail to track runs). Pods read the Secret when they start: restart them after

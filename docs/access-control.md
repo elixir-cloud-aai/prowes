@@ -72,7 +72,10 @@ instances](configuration.md#wes-instances)):
   names the token endpoint, or the `token_endpoint` itself); the client ID
   and secret come from the environment variables `PROWES_CLIENT_ID` and
   `PROWES_CLIENT_SECRET` (e.g., from a Secret), never from the
-  configuration. With `audience_parameter` (`resource`, RFC 8707, or
+  configuration. The Docker Compose setup passes both from the host to
+  the app and the Celery worker; with the Helm chart, set them from a
+  Secret with `prowes.extraEnv` (see [WES
+  instances](deployment.md#wes-instances)). With `audience_parameter` (`resource`, RFC 8707, or
   `audience`), each WES instance gets a token for its own audience: the
   `audience` of its entry, else its URL.
 - `basic`: HTTP Basic credentials, from the environment variables that

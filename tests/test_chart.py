@@ -517,6 +517,16 @@ def test_extra_env_credentials_from_secrets(name: str, config: dict[str, Any]) -
         f"config={json.dumps(config)}",
     )
     assert f"prowes.extraEnv must set {name}, a credential of WES instances" in error
+    config_map = [
+        {"name": name, "valueFrom": {"configMapKeyRef": {"name": "wes", "key": "x"}}}
+    ]
+    error = _render_error(
+        "--set-json",
+        f"prowes.extraEnv={json.dumps(config_map)}",
+        "--set-json",
+        f"config={json.dumps(config)}",
+    )
+    assert f"prowes.extraEnv must set {name}, a credential of WES instances" in error
     secret = [{"name": name, "valueFrom": EXTRA_ENV["valueFrom"]}]
     docs = _render(
         "--set-json",

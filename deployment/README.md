@@ -24,6 +24,12 @@ audiences of their tokens in `config.security.auth` (see
 [Authentication](https://prowes.readthedocs.io/en/latest/deployment/#authentication));
 without them, all requests but `GET /service-info` are rejected.
 
+proWES authenticates at the WES instances in `config.custom.wes.backends`
+with a token of its own client by default: set `PROWES_CLIENT_ID` and
+`PROWES_CLIENT_SECRET` from a Secret with `prowes.extraEnv`, or `auth:
+none` on entries of WES instances that require no credentials (see [WES
+instances](https://prowes.readthedocs.io/en/latest/deployment/#wes-instances)).
+
 For the size limit of request bodies at the Ingress (10 MiB by default) and
 rate limits (off by default), see [Body size and rate
 limits](https://prowes.readthedocs.io/en/latest/deployment/#body-size-and-rate-limits).

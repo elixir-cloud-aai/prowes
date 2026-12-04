@@ -74,10 +74,12 @@ custom:
     backends:
       - type: ga4gh-wes
         url: https://wes-na.cloud.e-infra.cz
+        auth: none
 ```
 
 Runs stored before the upgrade are tracked and canceled at the WES instance
-stored with them.
+stored with them, as long as the backend list still has an entry for it
+(see below).
 
 Breaking: proWES authenticates at WES instances with credentials of its
 own, by default with a token of its client (`auth: client_credentials`, see
@@ -86,7 +88,7 @@ instances](access-control.md#credentials-of-wes-instances)): set the
 identity provider in `custom.wes.client_credentials` and the client in the
 environment variables `PROWES_CLIENT_ID` and `PROWES_CLIENT_SECRET`, or set
 `auth: none` on entries of WES instances that require no credentials (as
-the former one above); the app doesn't start otherwise (and the Celery
+the former one in the snippet above); the app doesn't start otherwise (and the Celery
 worker can't track runs). The token of the
 client is no longer passed on, also not for runs stored before the upgrade
 (with authentication off, as in earlier versions, there was none to pass
