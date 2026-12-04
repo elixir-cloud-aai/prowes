@@ -789,9 +789,9 @@ jobs:
       - name: Sign image
         if: steps.head.outputs.current == 'true'
         run: cosign sign --yes "${IMAGE_NAME}@${DIGEST}"
-      # Tags `dev` and `sha-<commit>` (never `latest`, which is for
-      # releases, `release.yml`) point to the scanned and signed digest: a
-      # single source is copied as is
+      # Tags `dev` and `sha-<commit>` (never `latest`, which holds a legacy
+      # image and is not updated any more, see `docs/operations.md`) point
+      # to the scanned and signed digest: a single source is copied as is
       - name: Tag image
         if: steps.head.outputs.current == 'true'
         env:

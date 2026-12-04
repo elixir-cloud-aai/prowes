@@ -211,7 +211,7 @@ how to run them locally:
 | `chart-install` | Chart install | `tests/chart/install.sh` on a kind cluster `chart-testing` (see [Testing the chart](deployment.md#testing-the-chart)) |
 | `smoke` | Smoke test | `tests/smoke/check.sh` (see [Smoke test](#smoke-test)) |
 | `integration` | Integration (Sapporo), Integration (WESkit), Integration (Conquest) | `tests/integration/check.sh`, `tests/integration/weskit/check.sh`, `tests/integration/conquest/setup.sh` and `check.sh` (see [Integration test](#integration-test)) |
-| `readiness` | Release readiness | The release workflow's checks of the curated notes and the pins (see [Releasing](#releasing)), for the version in `CITATION.cff` while it has no tag: `python scripts/check_action_pins.py`, `python scripts/check_release_pins.py` |
+| `readiness` | Release readiness | The release workflow's checks of the curated notes and the pins (see [Releasing](#releasing)), for the version in `CITATION.cff` while it has no tag: the curated notes (present, no `TODO`, `publish.py check` of the pinned `publish-release`), `python scripts/check_action_pins.py`, `python scripts/check_release_pins.py` |
 | `push` | Push image | Pushes to `dev` only (and fork dry runs, see below): builds the image and pushes it by digest |
 | `scan` | Scan image | Where nothing is pushed (pull requests, forks): `docker build -t prowes:scan .`, then [Trivy](https://trivy.dev/) on `prowes:scan` with `.trivyignore.yaml`; otherwise the pushed digest |
 | `publish` | Publish image | Pushes to `dev` only (and fork dry runs), after all other checks passed: attests, signs and tags the scanned digest (`dev`, `sha-<commit>`) |
@@ -559,7 +559,9 @@ release workflow fails unless the tagged commit is on `main`.
    in `CITATION.cff`, which Zenodo archives with each release, and adds the
    curated release notes `docs/releases/X.Y.Z.md` (see [Release
    notes](#release-notes)) to `docs/` and to the `nav` of `mkdocs.yml`
-   (under "Changelog", newest first; the strict docs build fails
+   (under "Changelog", newest first; with the first release, the entry
+   becomes a section, `- Changelog:` with `- changelog.md` and
+   `- releases/X.Y.Z.md` below it; the strict docs build fails
    otherwise). Each version, also each pre-release, needs its own such
    change. From then on, until the version is tagged, the CI job "Release
    readiness" checks what the release workflow will check before anything

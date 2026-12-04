@@ -86,7 +86,9 @@ validation:
   anchors: warn
 
 # Pages missing here fail the build; release notes
-# (`docs/releases/<version>.md`) go under "Changelog", newest first
+# (`docs/releases/<version>.md`) go under "Changelog", newest first: with
+# the first release, the entry becomes a section (`- Changelog:` with
+# `- changelog.md` and `- releases/<version>.md` below it)
 nav:
   - Home: index.md
   - Getting started: getting-started.md

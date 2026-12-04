@@ -883,3 +883,409 @@ def test_python_of_image() -> None:
     ]
     assert versions
     assert set(versions) == {match[1]}
+
+
+@pytest.mark.parametrize(
+    ("workflow", "job"),
+    [("release.yml", "scan"), ("release.yml", "release-image")],
+)
+@pytest.mark.parametrize(
+    ("digest", "passes"),
+    [
+        (DIGEST, True),
+        ("sha256:" + "a" * 63, False),
+        ("sha256:" + "A" * 64, False),
+        ("sha512:" + "a" * 64, False),
+        ("", False),
+        (f"{DIGEST}\nx", False),
+    ],
+)
+def test_image_digest_check_runs(
+    tmp_path: Path, workflow: str, job: str, digest: str, passes: bool
+) -> None:
+    """Only a SHA-256 digest of the pushed image is scanned and signed.
+
+    Args:
+        tmp_path: The working directory of the step.
+        workflow: The workflow file name.
+        job: The job whose check runs.
+        digest: The digest output by `push`.
+        passes: Whether the check passes.
+    """
+    script = _script(workflow, job, "Check image digest")
+    result = _run(script, tmp_path, {"DIGEST": digest})
+    assert (result.returncode == 0) == passes, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize(
+    ("output", "status", "digest"),
+    [
+        pytest.param(
+            f"Pushed: ghcr.io/x/charts/prowes:1.2.3\nDigest: {DIGEST}",
+            0,
+            DIGEST,
+            id="pushed",
+        ),
+        pytest.param("Pushed: ghcr.io/x/charts/prowes:1.2.3", 0, None, id="no-digest"),
+        pytest.param(f"Digest: {DIGEST}x", 0, None, id="bad-digest"),
+        pytest.param("Error: denied", 1, None, id="push-fails"),
+    ],
+)
+def test_chart_push_runs(
+    tmp_path: Path, output: str, status: int, digest: str | None
+) -> None:
+    """The chart's digest is read from `helm push`, or the step fails.
+
+    Args:
+        tmp_path: The working directory of the step.
+        output: The output of the `helm` stand-in.
+        status: The exit status of the stand-in.
+        digest: The digest expected in the step's output; `None` to fail.
+    """
+    script = _script("release.yml", "release-chart", "Push chart")
+    (tmp_path / "helm-output").write_text(output + "\n")
+    stubs = {
+        "helm": (
+            '[[ "$*" == "push dist/prowes-1.2.3.tgz oci://ghcr.io/x/charts" ]]'
+            f' || exit 99\ncat "{tmp_path / "helm-output"}"\nexit {status}'
+        )
+    }
+    env = {"FILE": CHART, "REPOSITORY": "ghcr.io/x/charts"}
+    result = _run(script, tmp_path, env, stubs)
+    assert (result.returncode == 0) == (digest is not None), result.stdout
+    expected = "" if digest is None else f"digest={digest}\n"
+    assert (tmp_path / "output").read_text() == expected
+
+
+@pytest.mark.parametrize(
+    ("reported", "passes"), [("1.2.3rc1", True), ("0.0.0.dev0", False)]
+)
+def test_app_version_check_runs(tmp_path: Path, reported: str, passes: bool) -> None:
+    """The release image must report the release version.
+
+    Args:
+        tmp_path: The working directory of the step.
+        reported: The version the app in the image reports.
+        passes: Whether the check passes.
+    """
+    script = _script("release.yml", "push", "Check app version of image")
+    stubs = {
+        "docker": (
+            '[[ "$1 $2 $3 $4 $5" == "run --rm --entrypoint python '
+            f'docker.io/x/prowes@{DIGEST}" ]] || exit 99\necho {reported}'
+        )
+    }
+    env = {"IMAGE": f"docker.io/x/prowes@{DIGEST}", "VERSION": "1.2.3rc1"}
+    result = _run(script, tmp_path, env, stubs)
+    assert (result.returncode == 0) == passes, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize(("tagged", "passes"), [(DIGEST, True), (OTHER_DIGEST, False)])
+def test_image_tag_runs(tmp_path: Path, tagged: str, passes: bool) -> None:
+    """The version tag must point to the signed digest after tagging.
+
+    Args:
+        tmp_path: The working directory of the step.
+        tagged: The digest the registry reports for the tag afterwards.
+        passes: Whether the step passes.
+    """
+    script = _script("release.yml", "release-image", "Tag image")
+    stubs = {
+        "docker": (
+            'case "$*" in\n'
+            '  "buildx imagetools create --tag docker.io/x/prowes:1.2.3 '
+            f'docker.io/x/prowes@{DIGEST}") exit 0 ;;\n'
+            '  "buildx imagetools inspect docker.io/x/prowes:1.2.3 '
+            '--format {{ json .Manifest }}") '
+            f'echo \'{{"digest": "{tagged}"}}\' ;;\n'
+            "  *) exit 99 ;;\n"
+            "esac"
+        )
+    }
+    env = {"IMAGE_NAME": "docker.io/x/prowes", "VERSION": "1.2.3", "DIGEST": DIGEST}
+    result = _run(script, tmp_path, env, stubs)
+    assert (result.returncode == 0) == passes, result.stdout + result.stderr
+
+
+# A commit of the job's run, and another one
+HEAD = "c" * 40
+OTHER = "d" * 40
+TAG_OBJECT = "e" * 40
+
+
+def _readiness_repo(tmp_path: Path, citation: str, release: str) -> None:
+    """Write the files that "Find release in preparation" reads.
+
+    Args:
+        tmp_path: The checkout of the job.
+        citation: The content of `CITATION.cff`.
+        release: The content of `.github/workflows/release.yml`.
+    """
+    (tmp_path / "CITATION.cff").write_text(citation)
+    workflows = tmp_path / ".github" / "workflows"
+    workflows.mkdir(parents=True)
+    (workflows / "release.yml").write_text(release)
+
+
+PIN = f"        uses: elixir-cloud-aai/.github/actions/publish-release@{SHARED_SHA}"
+
+
+@pytest.mark.parametrize(
+    ("citation", "release", "refs", "event", "upstream", "status", "outputs"),
+    [
+        pytest.param("title: x\n", PIN, None, "push", "true", 0, {}, id="no-version"),
+        pytest.param(
+            'version: "1.2.3"\n',
+            f"{PIN} # v1.3.0\n{PIN} # v1.3.0\n",
+            "",
+            "push",
+            "true",
+            0,
+            {"version": "1.2.3", "level": "error", "checker": SHARED_SHA},
+            id="untagged-push",
+        ),
+        pytest.param(
+            "version: 1.2.3 # comment\n",
+            PIN,
+            "",
+            "pull_request",
+            "true",
+            0,
+            {"version": "1.2.3", "level": "warning", "checker": SHARED_SHA},
+            id="pull-request",
+        ),
+        pytest.param(
+            "version: 1.2.3\n",
+            PIN,
+            "",
+            "push",
+            "false",
+            0,
+            {"version": "1.2.3", "level": "warning", "checker": SHARED_SHA},
+            id="fork",
+        ),
+        pytest.param(
+            "version: 1.2.3\n",
+            PIN,
+            f"{OTHER}\trefs/tags/v1.2.3",
+            "push",
+            "true",
+            0,
+            {},
+            id="tagged-elsewhere",
+        ),
+        pytest.param(
+            "version: 1.2.3\n",
+            PIN,
+            f"{TAG_OBJECT}\trefs/tags/v1.2.3\n{HEAD}\trefs/tags/v1.2.3^{{}}",
+            "push",
+            "true",
+            0,
+            {"version": "1.2.3", "level": "error", "checker": SHARED_SHA},
+            id="annotated-tag-on-head",
+        ),
+        pytest.param(
+            "version: 1.2.3\n",
+            PIN,
+            f"{HEAD}\trefs/tags/v1.2.3\n{OTHER}\trefs/tags/v1.2.3^{{}}",
+            "push",
+            "true",
+            0,
+            {},
+            id="annotated-tag-elsewhere",
+        ),
+        pytest.param(
+            "version: 1.2.3\n", PIN, "FAIL", "push", "true", 1, {}, id="lookup-error"
+        ),
+        pytest.param(
+            "version: 1.2.3\n",
+            PIN,
+            "FAIL",
+            "pull_request",
+            "true",
+            0,
+            {"version": "1.2.3", "level": "warning", "checker": SHARED_SHA},
+            id="lookup-warning",
+        ),
+        pytest.param(
+            "version: 1.2.3\n",
+            f"{PIN}\n{PIN.replace(SHARED_SHA, OTHER)}",
+            "",
+            "push",
+            "true",
+            1,
+            {},
+            id="two-pins-error",
+        ),
+        pytest.param(
+            "version: 1.2.3\n",
+            "        uses: elixir-cloud-aai/.github/actions/publish-release@v1",
+            "",
+            "pull_request",
+            "true",
+            0,
+            {"version": "1.2.3", "level": "warning", "checker": ""},
+            id="no-pin-warning",
+        ),
+        pytest.param(
+            "version: 1.2.3\n",
+            "      - 'uses': \"elixir-cloud-aai/.github/actions/publish-release@"
+            f'{SHARED_SHA}" # v1.3.0',
+            "",
+            "push",
+            "true",
+            0,
+            {"version": "1.2.3", "level": "error", "checker": SHARED_SHA},
+            id="quoted-pin",
+        ),
+    ],
+)
+def test_readiness_release_runs(
+    tmp_path: Path,
+    citation: str,
+    release: str,
+    refs: str | None,
+    event: str,
+    upstream: str,
+    status: int,
+    outputs: dict[str, str],
+) -> None:
+    """CI's "Release readiness" finds the release in preparation and its checker.
+
+    A version in `CITATION.cff` without a tag, or with its tag (also an
+    annotated one, by its peeled commit) on the job's commit, is a release in
+    preparation; findings are errors on pushes upstream, warnings otherwise.
+    The checker is the one commit of `publish-release` that `release.yml`
+    pins, also under a quoted key (as `scripts/check_action_pins.py` reads
+    pins).
+
+    Args:
+        tmp_path: The checkout of the job.
+        citation: The content of `CITATION.cff`.
+        release: The content of `release.yml`.
+        refs: The output of `git ls-remote`; `FAIL` for a failing lookup,
+            `None` if it must not run.
+        event: The event of the run.
+        upstream: Whether the run is upstream's (`true` or `false`).
+        status: The expected exit status.
+        outputs: The expected outputs of the step.
+    """
+    script = _script("ci.yml", "readiness", "Find release in preparation")
+    _readiness_repo(tmp_path, citation, release)
+    lookup = "exit 2" if refs == "FAIL" else f"printf '%s\\n' '{refs}'"
+    if refs is None:
+        lookup = "exit 98"
+    stubs = {
+        "git": (
+            '[[ "$*" == "ls-remote --tags origin refs/tags/v1.2.3 '
+            'refs/tags/v1.2.3^{}" ]] || exit 99\n'
+            f"{lookup}"
+        )
+    }
+    env = {"EVENT": event, "SHA": HEAD, "UPSTREAM": upstream}
+    result = _run(script, tmp_path, env, stubs)
+    assert result.returncode == status, result.stdout + result.stderr
+    lines = (tmp_path / "output").read_text().splitlines()
+    assert dict(line.split("=", 1) for line in lines) == outputs
+
+
+@pytest.mark.parametrize(
+    ("level", "notes", "failing", "checker", "status", "annotations"),
+    [
+        pytest.param("error", "Intro.\n", (), "success", 0, [], id="ready"),
+        pytest.param(
+            "error",
+            None,
+            (),
+            "success",
+            1,
+            ["::error::docs/releases/1.2.3.md is missing"],
+            id="missing-notes",
+        ),
+        pytest.param(
+            "error",
+            "Intro. TODO\n",
+            (),
+            "success",
+            1,
+            ["::error::docs/releases/1.2.3.md contains TODO"],
+            id="todo",
+        ),
+        pytest.param(
+            "error",
+            "Intro.\n",
+            ("check_action_pins", "check_release_pins", "publish"),
+            "success",
+            1,
+            [
+                "::error file=a::check_action_pins",
+                "::error file=a::check_release_pins",
+                "::error file=a::publish",
+            ],
+            id="findings",
+        ),
+        pytest.param(
+            "warning",
+            "Intro.\n",
+            ("check_action_pins", "publish"),
+            "success",
+            0,
+            ["::warning file=a::check_action_pins", "::warning file=a::publish"],
+            id="findings-as-warnings",
+        ),
+        pytest.param(
+            "error",
+            "Intro.\n",
+            (),
+            "failure",
+            1,
+            ["::error::The format of docs/releases/1.2.3.md was not checked"],
+            id="no-checker",
+        ),
+    ],
+)
+def test_readiness_checks_run(
+    tmp_path: Path,
+    level: str,
+    notes: str | None,
+    failing: tuple[str, ...],
+    checker: str,
+    status: int,
+    annotations: list[str],
+) -> None:
+    """CI's "Release readiness" reports the release checks at its level.
+
+    `python` is a stand-in that fails (with an error annotation on standard
+    error) for the scripts named in `failing`.
+
+    Args:
+        tmp_path: The checkout of the job.
+        level: The level of findings (`error` or `warning`).
+        notes: The curated notes; `None` if missing.
+        failing: The checks that report a finding.
+        checker: The outcome of the checkout of the notes checker.
+        status: The expected exit status.
+        annotations: The annotations expected in the output, in order.
+    """
+    script = _script("ci.yml", "readiness", "Check pins and release notes")
+    if notes is not None:
+        (tmp_path / "docs" / "releases").mkdir(parents=True)
+        (tmp_path / "docs" / "releases" / "1.2.3.md").write_text(notes)
+    failures = " ".join(failing)
+    stubs = {
+        "python": (
+            '[[ "$1" == "-I" ]] || exit 99\n'
+            'name="$(basename "$2" .py)"\n'
+            f'if [[ " {failures} " == *" ${{name}} "* ]]; then\n'
+            '    echo "::error file=a::${name}" >&2\n'
+            "    exit 1\n"
+            "fi"
+        )
+    }
+    env = {"VERSION": "1.2.3", "LEVEL": level, "CHECKER": checker}
+    result = _run(script, tmp_path, env, stubs)
+    assert result.returncode == status, result.stdout + result.stderr
+    found = [line for line in result.stdout.splitlines() if line.startswith("::")]
+    assert len(found) == len(annotations), found
+    for line, expected in zip(found, annotations, strict=True):
+        assert line.startswith(expected), (line, expected)
