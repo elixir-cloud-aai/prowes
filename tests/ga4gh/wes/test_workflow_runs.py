@@ -189,7 +189,7 @@ def test_post_run_wes_10(
     from pro_wes.app import init_app  # noqa: PLC0415 (after the client patch)
 
     add_overlay(
-        "custom:\n  wes:\n    backends:\n      - type: ga4gh-wes\n"
+        "custom:\n  wes:\n    backends:\n      - type: ga4gh-wes\n        auth: none\n"
         f'        url: {BACKEND_URL}\n        labels: {{wes.version: "1.0"}}\n'
     )
     with TokenClient(init_app(), token) as client:
@@ -389,7 +389,7 @@ def test_post_run_workflow_engine_wes_10(
     from pro_wes.app import init_app  # noqa: PLC0415 (after the client patch)
 
     add_overlay(
-        "custom:\n  wes:\n    backends:\n      - type: ga4gh-wes\n"
+        "custom:\n  wes:\n    backends:\n      - type: ga4gh-wes\n        auth: none\n"
         f'        url: {BACKEND_URL}\n        labels: {{wes.version: "1.0"}}\n'
     )
     with TokenClient(init_app(), token) as client:
@@ -419,9 +419,9 @@ def test_post_run_workflow_engine_skips_wes_10(
     url_11 = "https://wes11.example.org"
     add_overlay(
         "custom:\n  wes:\n    backends:\n"
-        f"      - type: ga4gh-wes\n        url: {BACKEND_URL}\n"
+        f"      - type: ga4gh-wes\n        auth: none\n        url: {BACKEND_URL}\n"
         '        labels: {wes.version: "1.0"}\n'
-        f"      - type: ga4gh-wes\n        url: {url_11}\n"
+        f"      - type: ga4gh-wes\n        auth: none\n        url: {url_11}\n"
         '        labels: {wes.version: "1.1"}\n'
     )
     with TokenClient(init_app(), token) as client:

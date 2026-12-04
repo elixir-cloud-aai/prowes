@@ -178,6 +178,50 @@ into the pods, with `REQUESTS_CA_BUNDLE` pointing to it (`prowes.extraEnv`;
 it replaces the public certificate authorities, so add those to the file if
 other WES instances need them; the image's system trust store isn't used);
 TLS verification can't be switched off.
+
+proWES authenticates at WES instances with its own credentials (see
+[Credentials of WES
+instances](access-control.md#credentials-of-wes-instances)): by default with
+a token of its client at the identity provider of
+`config.custom.wes.client_credentials`. The client ID and secret must not be
+in `config` (a ConfigMap): put them in a Secret and set them as the
+environment variables `PROWES_CLIENT_ID` and `PROWES_CLIENT_SECRET` of the
+app and the worker (`prowes.extraEnv`), as the HTTP Basic credentials of
+entries with `auth: basic` (the variables their `basic` names), e.g.:
+
+```yaml
+config:
+  custom:
+    wes:
+      client_credentials:
+        issuer: https://login.example.org/oidc/
+      backends:
+        - type: ga4gh-wes
+          url: https://wes.example.org
+prowes:
+  extraEnv:
+    - name: PROWES_CLIENT_ID
+      valueFrom:
+        secretKeyRef:
+          name: prowes-client
+          key: client-id
+    - name: PROWES_CLIENT_SECRET
+      valueFrom:
+        secretKeyRef:
+          name: prowes-client
+          key: client-secret
+```
+
+`prowes.extraEnv` sets them in the app's and the worker's containers.
+Rendering fails if `PROWES_CLIENT_SECRET`, or a variable that the `basic` of
+an entry in `config.custom.wes.backends` names, is set from anything but a
+Secret (`valueFrom.secretKeyRef`), so that credentials never end up in the values or
+the release. The
+app's pods don't start without the variables that the entries need (the
+worker's start, but fail to track runs). Pods read the Secret when they start: restart them after
+changing it (`kubectl rollout restart`). For WES instances that require no
+credentials, set `auth: none` on their entries.
+
 Set `config.server.public_url` to the root URL of proWES, without the API
 path (e.g., `https://<hostName>`, plus the path prefix of a reverse proxy, if
 any), so that proWES never forwards runs to itself, e.g., when a registry

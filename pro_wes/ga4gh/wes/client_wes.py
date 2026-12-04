@@ -10,9 +10,14 @@ Requests to WES instances go through FOCA's guarded HTTP client
   (:py:data:`CA_BUNDLE_ENV`) instead;
 - configured WES instances may have private addresses (operators trust
   them); discovered ones only public ones, unless their registry entry has
-  `allow_private_addresses`; WES instances that the backend list doesn't
-  yield (e.g., of runs stored before it changed) only public ones, over
-  `https`;
+  `allow_private_addresses`;
+- each request carries the credentials of the WES instance's entry
+  (`auth`), looked up for each try (cf.
+  :py:func:`pro_wes.ga4gh.wes.backends.backend_credentials`), never those of
+  proWES's caller; requests to WES instances that the backend list doesn't
+  yield (e.g., of runs stored before it changed) are not sent, as proWES
+  has no credentials for them; reads of the service info, which routing
+  needs before it chooses a WES instance, carry none;
 - redirects are not followed: they fail the request;
 - each request ends within its timeout as a whole (name resolution,
   connecting, sending and reading), and responses are read up to
@@ -34,7 +39,7 @@ do anything twice:
 - requests that the WES instance certainly didn't get
   (:py:class:`pro_wes.exceptions.EngineRequestNotSent`), whatever their
   method, unless another try can't change that (`NOT_RETRIED_REASONS`, e.g.,
-  hosts without allowed addresses);
+  hosts without allowed addresses, or no credentials);
 - reads (`SAFE_METHODS`) also after read timeouts and lost connections, and
   after answers of the statuses of `RETRIED_STATUSES` (e.g., `503`); the
   answer of the last try is returned.
@@ -52,7 +57,13 @@ import time
 from typing import Any
 
 from foca import get_custom_config
-from foca.plugins.backends import RegistryEntry
+from foca.plugins import Backend
+from foca.plugins.backends import (
+    Credentials,
+    CredentialsError,
+    RegistryEntry,
+    ServiceEntry,
+)
 from foca.utils.http import (
     GuardedClient,
     HttpResponse,
@@ -69,7 +80,7 @@ from pro_wes.exceptions import (
     EngineRequestNotSent,
     EngineUnavailable,
 )
-from pro_wes.ga4gh.wes.backends import get_backend_list
+from pro_wes.ga4gh.wes.backends import backend_credentials, find_backend
 from pro_wes.ga4gh.wes.models import (
     ErrorResponse,
     RunId,
@@ -100,11 +111,18 @@ RETRIED_MAYBE_SENT = frozenset({"read_timeout", "connection_lost"})
 they are tried again (not, e.g., `response_too_large` or `redirect`, which
 another try wouldn't change)."""
 
+NO_CREDENTIALS = "no_credentials"
+"""Reason of requests not sent as proWES has no credentials for the WES
+instance (it isn't in the backend list, or its credentials are not
+available, e.g., no token was obtained)."""
+
 NOT_RETRIED_REASONS = frozenset(
-    {"not_public", "invalid_url", "invalid_request", "invalid_header"}
+    {"not_public", "invalid_url", "invalid_request", "invalid_header", NO_CREDENTIALS}
 )
 """Reasons of requests not sent that another try wouldn't change (the host
-has no allowed address, or the URL or the request is invalid)."""
+has no allowed address, the URL or the request is invalid, or proWES has no
+credentials for the WES instance: FOCA caches failed token requests for a few
+seconds)."""
 
 _sleep = time.sleep
 """Function that waits between two tries (replaced in tests)."""
@@ -142,31 +160,26 @@ def _retried_status(method: str, status: int) -> bool:
     return method in SAFE_METHODS and status in RETRIED_STATUSES
 
 
-def _access(host: str) -> tuple[bool, bool]:
+def _access(
+    found: tuple[Backend, ServiceEntry | RegistryEntry] | None,
+) -> tuple[bool, bool]:
     """Get what requests to a WES instance may do.
 
-    Must be called in an app context.
-
     Args:
-        host: Base URL of the WES instance.
+        found: The WES instance and its entry in the backend list (cf.
+            :py:func:`pro_wes.ga4gh.wes.backends.find_backend`), if it is
+            listed.
 
     Returns:
         Whether `http` and whether private addresses are allowed: for
         configured WES instances, `http` if their entry allows it
         (`url_schemes`), and private addresses always; for discovered ones,
         `https` only, and private addresses if their registry entry allows
-        them; for others (e.g., no longer listed), neither. Hosts missing
-        from the registry snapshot of the process are looked up again in the
-        registries (at most once per registry every 10 seconds, FOCA's
-        `MIN_REFRESH_INTERVAL`): another process (e.g., the app, for the
-        Celery worker) may have chosen a WES instance that this process's
-        snapshot doesn't list yet.
+        them; for others (e.g., no longer listed), neither.
     """
-    backend_list = get_backend_list()
-    backend = backend_list.find(host)
-    if backend is None:
+    if found is None:
         return False, False
-    entry = backend_list.entry_for(backend)
+    _, entry = found
     if isinstance(entry, RegistryEntry):
         return False, entry.allow_private_addresses
     return "http" in entry.url_schemes, True
@@ -210,16 +223,18 @@ class WesClient:
             if the actual API is hosted at https://my.wes.com/api/ga4gh/wes/v1.
         base_path: Override the default path suffix defined in the WES API
             specification.
-        token: Bearer token to send along with any WES API requests. Set if
-            required by WES instance. Alternatively, use `set_token()` method
-            to set.
         retry: Retries of the requests; by default those of the config
             (`custom.wes.retry`).
+        authenticate: Whether requests carry the credentials of the WES
+            instance (cf. :py:mod:`pro_wes.ga4gh.wes.client_wes`); without,
+            they carry none.
 
     Attributes:
         url: URL to WES endpoints, built from `url` and `base_path`,
             e.g.,"https://wes.rahtiapp.fi/ga4gh/wes/v1".
-        token: Bearer token for gaining access to WES endpoints.
+        host: Base URL of the WES instance.
+        authenticate: Whether requests carry the credentials of the WES
+            instance.
         timeout: Timeout of requests without one of their own, in seconds
             (`custom.defaults.timeout`).
         retry: Retries of the requests.
@@ -230,19 +245,21 @@ class WesClient:
         self,
         host: str,
         base_path: str = "/ga4gh/wes/v1",
-        token: str | None = None,
         retry: Retry | None = None,
+        authenticate: bool = True,
     ) -> None:
         """Class constructor."""
         # without the separator for an empty base path (the API at `host`)
         self.url = "/".join(
             part for part in (host.rstrip("/"), base_path.strip("/")) if part
         )
-        self.set_token(token)
+        self.host = host
+        self.authenticate = authenticate
         config = get_custom_config(CustomConfig)
         self.timeout: float = config.defaults.timeout
         self.retry: Retry = config.wes.retry if retry is None else retry
-        allow_http, allow_private_addresses = _access(host)
+        self._found = find_backend(host)
+        allow_http, allow_private_addresses = _access(self._found)
         self.http = GuardedClient(
             ca_bundle=os.environ.get(CA_BUNDLE_ENV) or None,
             timeout=self.timeout,
@@ -473,17 +490,30 @@ class WesClient:
             # the body isn't logged (it may be large)
             raise ValueError("invalid response: no run identifier") from None
 
-    def set_token(
-        self,
-        token: str | None = None,
-    ) -> None:
-        """Set access token for session.
+    def require_listed(self) -> tuple[Backend, ServiceEntry | RegistryEntry]:
+        """Get the backend and entry of the WES instance in the backend list.
 
-        Args:
-            token: Bearer token to send along with any WES API requests. Set if
-                required by WES instance.
+        Looked up again for each call, so that requests of long-lived
+        clients (e.g., of the worker) follow changes of the list: a WES
+        instance that it no longer yields gets no request, and one whose
+        entry changed gets the credentials of the new entry.
+
+        Returns:
+            The backend and the entry that yields it.
+
+        Raises:
+            pro_wes.exceptions.EngineRequestNotSent: The backend list doesn't
+                yield the WES instance, so proWES has no credentials for it
+                (reason `no_credentials`).
         """
-        self.token = token
+        self._found = find_backend(self.host)
+        if self._found is None:
+            raise EngineRequestNotSent(
+                f"WES instance {self.host} is not in the backend list"
+                " (`custom.wes.backends`): no credentials",
+                reason=NO_CREDENTIALS,
+            )
+        return self._found
 
     def headers(
         self,
@@ -491,10 +521,10 @@ class WesClient:
     ) -> dict[str, str]:
         """Get the headers of a request.
 
-        Each request gets its own headers, so that none sticks to later
-        requests. Without a token (or with an empty one), no `Authorization`
-        header is sent (no anonymous request carries `Authorization: Bearer
-        None`).
+        Each request gets its own headers, with credentials looked up for it
+        (fresh tokens for long-lived clients, e.g., of the worker), so that
+        none sticks to later requests. Without credentials (`auth: none`, or
+        `authenticate` off), no `Authorization` header is sent.
 
         Args:
             content_type: Type of content sent with the request, if any.
@@ -502,13 +532,40 @@ class WesClient:
         Returns:
             Headers: `Accept` (JSON), and `Content-Type` and `Authorization`
             if given.
+
+        Raises:
+            pro_wes.exceptions.EngineRequestNotSent: proWES has no
+                credentials for the WES instance (reason `no_credentials`):
+                the backend list doesn't yield it, or its credentials are
+                not available (e.g., no token was obtained); nothing is
+                sent.
         """
         headers = {"Accept": "application/json"}
         if content_type is not None:
             headers["Content-Type"] = content_type
-        if self.token:
-            headers["Authorization"] = f"Bearer {self.token}"
+        if self.authenticate:
+            self._credentials().apply(headers)
         return headers
+
+    def _credentials(self) -> Credentials:
+        """Get the credentials of a request to the WES instance.
+
+        Returns:
+            The credentials of its entry.
+
+        Raises:
+            pro_wes.exceptions.EngineRequestNotSent: proWES has no
+                credentials for the WES instance (reason `no_credentials`).
+        """
+        found = self.require_listed()
+        try:
+            return backend_credentials(*found)
+        except CredentialsError as exc:
+            # FOCA's messages name variables and endpoints, never secrets
+            raise EngineRequestNotSent(
+                f"No credentials for WES instance {self.host}: {exc}",
+                reason=NO_CREDENTIALS,
+            ) from exc
 
     def _request(
         self,

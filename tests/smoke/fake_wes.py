@@ -31,10 +31,20 @@ the smoke test inside the container.
 
 It is also the identity provider of the smoke test (`ISSUER`, trusted by
 proWES in `config.yaml` of this directory): it serves its OpenID Connect
-discovery document and keys below `/oidc/`, and access tokens of any user,
-for the audience `AUDIENCE`, at `GET /oidc/token?sub=<user>` (no login; for
-the smoke test only). Its WES API needs no token (proWES has no credentials
-for WES instances yet, #182).
+discovery document and keys below `/oidc/`, access tokens of any user, for
+the audience `AUDIENCE`, at `GET /oidc/token?sub=<user>` (no login; for the
+smoke test only), and access tokens of proWES's client (`CLIENT_ID` and
+`CLIENT_SECRET`, as set for proWES in `compose.yaml`) with the client
+credentials grant at `POST /oidc/token`, for the audience that the request
+names (`audience`, as `custom.wes.client_credentials` of `config.yaml` asks
+for each WES instance). Over HTTPS, its WES API (but the service info, which
+is public) accepts only those tokens of proWES's client whose audience is
+the URL of the fake WES that gets them (`https://<host>`, by the `Host`
+header), so that the smoke test sees proWES authenticate at each WES
+instance with a token of its own, never with its callers' tokens; tokens
+are verified with the keys of `ISSUER`, read over HTTPS (also by the fake
+WES of WES 1.1.0, whose keys differ). Plain HTTP needs no token: it serves
+the checks inside the container.
 
 Run it with `python fake_wes.py certs <dir>` to create the certificates in
 `<dir>` (`ca.pem`, `server.pem`, `server-key.pem`), then with
@@ -45,6 +55,7 @@ token of a user. It depends on the standard library, cryptography and PyJWT
 (dependencies of FOCA).
 """
 
+import base64
 import datetime
 import email.parser
 import email.policy
@@ -90,6 +101,13 @@ TOKEN_SECONDS = 3600
 KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 # New for each start too, so that proWES fetches the new key after a restart
 KEY_ID = uuid.uuid4().hex
+# Client of proWES at the identity provider (`PROWES_CLIENT_ID` and
+# `PROWES_CLIENT_SECRET` in `compose.yaml`, which must match): test values,
+# no secrets
+CLIENT_ID = "prowes-smoke-client"
+CLIENT_SECRET = "smoke-test-only"  # noqa: S105 (a public test value)
+# Keys of `ISSUER`, by key ID, read when a token names an unknown one
+ISSUER_KEYS: dict[str, Any] = {}
 CANCEL_SECONDS = 1.0
 SERVICE_INFO: dict[str, Any] = {
     "id": "org.example.fake-wes",
@@ -152,6 +170,61 @@ FINAL_STDOUT = {"COMPLETE": "fake complete", "CANCELED": "fake canceled"}
 
 RUNS: dict[str, dict[str, Any]] = {}
 LOCK = threading.Lock()
+
+
+def issuer_key(kid: str, certs: Path) -> Any:
+    """Get a signing key of the identity provider, read over HTTPS.
+
+    Args:
+        kid: Key ID of the token.
+        certs: Directory of the certificates (`create_certificates`), with
+            the certificate authority of the identity provider.
+
+    Returns:
+        The key, or `None` if the identity provider has none of that ID.
+    """
+    if kid not in ISSUER_KEYS:
+        context = ssl.create_default_context(cafile=str(certs / "ca.pem"))
+        with urllib.request.urlopen(  # noqa: S310 (the fixed issuer)
+            f"{ISSUER}jwks", timeout=10, context=context
+        ) as response:
+            keys = json.load(response)["keys"]
+        for key in keys:
+            ISSUER_KEYS[key["kid"]] = jwt.PyJWK.from_dict(key).key
+    return ISSUER_KEYS.get(kid)
+
+
+def client_token_error(authorization: str | None, host: str, certs: Path) -> str | None:
+    """Check that a request carries an access token of proWES's client.
+
+    Args:
+        authorization: `Authorization` header of the request.
+        host: Host of the fake WES that got it (`Host` header).
+        certs: Directory of the certificates (`create_certificates`).
+
+    Returns:
+        Why the token is refused; `None` if it is accepted: issued by
+        `ISSUER` to `CLIENT_ID`, for the audience `https://<host>`.
+    """
+    scheme, _, token = (authorization or "").partition(" ")
+    if scheme.lower() != "bearer" or not token:
+        return "no token"
+    try:
+        key = issuer_key(jwt.get_unverified_header(token).get("kid", ""), certs)
+        if key is None:
+            raise jwt.InvalidKeyError("no key of that ID")
+        claims = jwt.decode(
+            token,
+            key,
+            algorithms=["RS256"],
+            audience=f"https://{host}",
+            issuer=ISSUER,
+        )
+    except (jwt.PyJWTError, OSError, ValueError) as exc:
+        return f"invalid token: {exc}"
+    if claims.get("client_id") != CLIENT_ID:
+        return "not a token of proWES's client"
+    return None
 
 
 def state_of(run: dict[str, Any], now: float) -> str:
@@ -266,6 +339,65 @@ class Handler(BaseHTTPRequestHandler):
         """
         self._send(status, {"msg": msg, "status_code": status.value})
 
+    def _refused(self, parts: list[str] | None) -> bool:
+        """Refuse a request to the WES API without a token of proWES's client.
+
+        Over HTTPS only, and not for the service info (public).
+
+        Args:
+            parts: Parts of the path below the base path (cf. `_parts`).
+
+        Returns:
+            Whether the request was refused (`401`).
+        """
+        certs = getattr(self.server, "certs", None)
+        if certs is None or parts == ["service-info"]:
+            return False
+        host = (self.headers.get("Host") or "").split(":", 1)[0]
+        error = client_token_error(self.headers.get("Authorization"), host, certs)
+        if error is None:
+            return False
+        self._error(HTTPStatus.UNAUTHORIZED, error)
+        return True
+
+    def _issue_client_token(self, body: bytes) -> None:
+        """Issue an access token of proWES's client (client credentials grant).
+
+        The client authenticates with HTTP Basic (`client_secret_basic`),
+        and names the audience of the token (`audience`).
+
+        Args:
+            body: Form-encoded body of the token request.
+        """
+        form = parse_qs(body.decode())
+        expected = base64.b64encode(f"{CLIENT_ID}:{CLIENT_SECRET}".encode()).decode()
+        if self.headers.get("Authorization") != f"Basic {expected}":
+            self._send(HTTPStatus.UNAUTHORIZED, {"error": "invalid_client"})
+            return
+        if form.get("grant_type") != ["client_credentials"] or not form.get("audience"):
+            self._send(HTTPStatus.BAD_REQUEST, {"error": "invalid_request"})
+            return
+        now = int(time.time())
+        claims = {
+            "iss": ISSUER,
+            "sub": CLIENT_ID,
+            "client_id": CLIENT_ID,
+            "aud": form["audience"][-1],
+            "iat": now,
+            "exp": now + TOKEN_SECONDS,
+        }
+        token = jwt.encode(
+            claims, KEY, algorithm="RS256", headers={"kid": KEY_ID, "typ": "at+jwt"}
+        )
+        self._send(
+            HTTPStatus.OK,
+            {
+                "access_token": token,
+                "token_type": "Bearer",
+                "expires_in": TOKEN_SECONDS,
+            },
+        )
+
     def _parts(self) -> list[str] | None:
         """Return the path below the base path, split at slashes.
 
@@ -321,6 +453,8 @@ class Handler(BaseHTTPRequestHandler):
         if self._serve_idp():
             return
         parts = self._parts()
+        if self._refused(parts):
+            return
         now = time.time()
         with LOCK:
             if parts == ["service-info"]:
@@ -348,10 +482,22 @@ class Handler(BaseHTTPRequestHandler):
                 self._error(HTTPStatus.NOT_FOUND, "not found")
 
     def do_POST(self) -> None:
-        """Create a run, or cancel one."""
+        """Issue a token of proWES's client, create a run, or cancel one."""
         parts = self._parts()
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length)
+        if self.path == f"{IDP_PATH}token":
+            self._issue_client_token(body)
+        elif not self._refused(parts):
+            self._post_wes(parts, body)
+
+    def _post_wes(self, parts: list[str] | None, body: bytes) -> None:
+        """Create a run, or cancel one.
+
+        Args:
+            parts: Parts of the path below the base path (cf. `_parts`).
+            body: Body of the request.
+        """
         now = time.time()
         with LOCK:
             if parts == ["runs"]:
@@ -526,6 +672,9 @@ def serve(directory: Path) -> None:
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(directory / "server.pem", directory / "server-key.pem")
     https = ThreadingHTTPServer(("", HTTPS_PORT), Handler)
+    # the WES API over HTTPS needs tokens of proWES's client, verified with
+    # the keys of the identity provider, read with these certificates
+    https.certs = directory  # type: ignore[attr-defined]
     https.socket = context.wrap_socket(https.socket, server_side=True)
     threading.Thread(target=https.serve_forever, daemon=True).start()
     ThreadingHTTPServer(("", HTTP_PORT), Handler).serve_forever()

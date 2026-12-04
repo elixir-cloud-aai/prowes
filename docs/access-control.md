@@ -50,15 +50,66 @@ options](https://foca.readthedocs.io/en/latest/configuration/auth/) for all
 settings (e.g., several issuers, claims from the user info endpoint).
 
 Tokens of clients are never passed on to the WES instances that runs are
-forwarded to. Credentials of proWES for WES instances follow with
-[#182](https://github.com/elixir-cloud-aai/prowes/issues/182); until then,
-WES instances must accept requests without credentials (`auth: none`, see
-[WES instances](configuration.md#wes-instances)).
+forwarded to: proWES authenticates there with credentials of its own (see
+[Credentials of WES instances](#credentials-of-wes-instances)).
 
 Authentication can be switched off only by changing `disable_auth` of
 `api.specs` in the configuration: then anyone who can reach proWES can
 start runs, and runs have no owner (every client sees all runs). Don't do
 this outside local tests.
+
+## Credentials of WES instances
+
+proWES authenticates at the WES instances that runs are forwarded to with
+credentials of its own, never with those of its clients, as the `auth` of
+their entries in `custom.wes.backends` says (see [WES
+instances](configuration.md#wes-instances)):
+
+- `client_credentials` (the default): an access token of proWES's own
+  client at an identity provider (OAuth 2.0 client credentials grant), sent
+  as a bearer token. The identity provider is set in
+  `custom.wes.client_credentials` (its `issuer`, whose discovery document
+  names the token endpoint, or the `token_endpoint` itself); the client ID
+  and secret come from the environment variables `PROWES_CLIENT_ID` and
+  `PROWES_CLIENT_SECRET` (e.g., from a Secret), never from the
+  configuration. The Docker Compose setup passes both from the host to
+  the app and the Celery worker; with the Helm chart, set them from a
+  Secret with `prowes.extraEnv` (see [WES
+  instances](deployment.md#wes-instances)). With `audience_parameter` (`resource`, RFC 8707, or
+  `audience`), each WES instance gets a token for its own audience: the
+  `audience` of its entry, else its URL.
+- `basic`: HTTP Basic credentials, from the environment variables that
+  `basic.username_env` and `basic.password_env` of the entry name; a
+  transitional mode for WES instances that don't accept tokens.
+- `none`: no credentials, for WES instances that require none.
+
+WES instances discovered in a service registry get the credentials of their
+registry entry (`client_credentials` or `none`). Without
+`audience_parameter`, all WES instances get the same token, so each of them
+could replay it at the others: set `audience_parameter` (if the identity
+provider supports it) when WES instances aren't equally trusted, e.g.,
+with registry entries, or give registry entries `auth: none`; proWES
+warns on startup about registry entries that would share the token. The credentials are looked
+up for each request, from the entry of the WES instance in the current
+backend list: proWES sends no request (and no credentials) to WES instances
+that the list no longer yields, e.g., after their entry was removed;
+their runs can't be tracked or canceled any more (see [WES
+instances](configuration.md#wes-instances)). Tokens are cached until
+shortly before they expire (`refresh_before`, 60 seconds by default). The
+service infos of WES instances, read to choose where runs go, are read
+without credentials.
+
+The app refuses to start if the environment variables of the credentials
+it needs aren't set, or if `auth: client_credentials` is used without an
+identity provider (the Celery worker, which isn't checked on startup, then
+fails to track runs: set the variables for both); it warns about WES instances with `auth: basic` or
+`auth: none`, and about URLs with scheme `http`, over which credentials are
+sent unencrypted. A request without available credentials (e.g., the
+identity provider is unavailable while proWES has no valid token) is not
+sent, and not tried again: forwarding the run fails, and the worker counts
+a failed poll (runs fail after `custom.post_runs.polling_attempts` of them,
+e.g., during a longer outage of the identity provider); see
+[Failed requests to WES instances](operations.md#failed-requests-to-wes-instances).
 
 ## Run ownership
 

@@ -240,6 +240,9 @@ def read_service_info(
         host=backend.url,
         base_path=api_path(backend, get_backend_list()),
         retry=Retry(attempts=1),
+        # public by the WES specification, and read before the WES instance
+        # is chosen (`probe` of other gateways)
+        authenticate=False,
     )
     return client.read_service_info(timeout=timeout)
 

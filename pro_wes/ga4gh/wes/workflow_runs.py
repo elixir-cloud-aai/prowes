@@ -490,10 +490,12 @@ class WorkflowRuns:
         task__track_run_progress.apply_async(
             None,
             {
-                "jwt": None,
                 "remote_host": updated_document_stored.wes_endpoint.host,
                 "remote_base_path": updated_document_stored.wes_endpoint.base_path,
                 "remote_run_id": updated_document_stored.wes_endpoint.run_id,
+                # required by workers of earlier versions (e.g., in a rolling
+                # update); ignored, never a token
+                "jwt": None,
             },
             task_id=updated_document_stored.task_id,
             **options,
@@ -550,13 +552,8 @@ class WorkflowRuns:
         deadline = time.monotonic() + controller_config.forward_timeout
         tried: set[str] = set()
         while True:
-            wes_client = WesClient(
-                host=backend.url,
-                base_path=backend.api_path,
-                # no credentials for WES instances (`auth: none`) until #120;
-                # the client's token is never passed on
-                token=None,
-            )
+            # with the credentials of the WES instance, never the caller's
+            wes_client = WesClient(host=backend.url, base_path=backend.api_path)
             logger.info(
                 "Sending workflow run '%s' to WES endpoint hosted at: %s",
                 run_id,
@@ -918,12 +915,10 @@ class WorkflowRuns:
             raise WesEndpointProblem
 
         # cancel workflow run
+        # with the credentials of the WES instance, never the caller's
         wes_client: WesClient = WesClient(
             host=wes_endpoint["host"],
             base_path=wes_endpoint["base_path"],
-            # no credentials for WES instances (`auth: none`) until #120;
-            # the client's token is never passed on
-            token=None,
         )
         try:
             response = wes_client.cancel_run(

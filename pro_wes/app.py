@@ -37,8 +37,11 @@ def init_app() -> App:
         PermissionError: The storage directory of the runs is not writable.
         pydantic.ValidationError: The service info lacks WES fields or has
             invalid ones.
-        ValueError: A configured WES instance is at or below the public URL
-            of proWES (`server.public_url`).
+        RuntimeError: A configured WES instance (or its WES API) is at or
+            below the public URL of proWES (`server.public_url`), registry
+            entries lack it, or environment variables with credentials of
+            WES instances are not set (cf.
+            `pro_wes.ga4gh.wes.backends.check_backends`).
     """
     foca = Foca(
         config_file=Path(__file__).resolve().parent / "config.yaml",
@@ -61,8 +64,11 @@ def _setup_first_start(app: App) -> None:
         PermissionError: The storage directory of the runs is not writable.
         pydantic.ValidationError: The service info lacks WES fields or has
             invalid ones.
-        ValueError: A configured WES instance is at or below the public URL
-            of proWES (`server.public_url`).
+        RuntimeError: A configured WES instance (or its WES API) is at or
+            below the public URL of proWES (`server.public_url`), registry
+            entries lack it, or environment variables with credentials of
+            WES instances are not set (cf.
+            `pro_wes.ga4gh.wes.backends.check_backends`).
     """
     with app.app.app_context():
         custom_config = get_custom_config(CustomConfig)

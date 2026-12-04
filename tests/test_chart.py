@@ -270,9 +270,14 @@ def test_config_wes_backends() -> None:
         {"type": "ga4gh-wes", "url": "https://wes.example.org"},
         {"type": "ga4gh-service-registry", "url": "https://registry.example.org"},
     ]
-    docs = _render("--set-json", f"config.custom.wes.backends={json.dumps(backends)}")
+    # the identity provider of proWES's tokens for them (`auth` default)
+    wes = {
+        "client_credentials": {"issuer": "https://login.example.org/oidc/"},
+        "backends": backends,
+    }
+    docs = _render("--set-json", f"config.custom.wes={json.dumps(wes)}")
     overlay = _overlay(docs)
-    assert overlay["custom"] == {"wes": {"backends": backends}}
+    assert overlay["custom"] == {"wes": wes}
     custom = CustomConfig.model_validate(overlay["custom"])
     assert [entry.url for entry in custom.wes.backends] == [
         backend["url"] for backend in backends
@@ -468,6 +473,91 @@ def test_extra_env_reserved(name: str) -> None:
     env = [{"name": name, "value": "x"}]
     error = _render_error("--set-json", f"prowes.extraEnv={json.dumps(env)}")
     assert f"prowes.extraEnv must not set {name}" in error
+
+
+@pytest.mark.parametrize(
+    ("name", "config"),
+    [
+        ("PROWES_CLIENT_SECRET", {}),
+        (
+            "WES_PASSWORD",
+            {
+                "custom": {
+                    "wes": {
+                        "backends": [
+                            {
+                                "type": "ga4gh-wes",
+                                "url": "https://wes.example.org",
+                                "auth": "basic",
+                                "basic": {
+                                    "username_env": "WES_USER",
+                                    "password_env": "WES_PASSWORD",
+                                },
+                            }
+                        ]
+                    }
+                }
+            },
+        ),
+    ],
+    ids=["client secret", "basic"],
+)
+def test_extra_env_credentials_from_secrets(name: str, config: dict[str, Any]) -> None:
+    """Credentials of WES instances come from Secrets, never from values (#182).
+
+    Args:
+        name: Name of a variable with credentials.
+        config: App config of the release.
+    """
+    literal = [{"name": name, "value": "x"}]
+    error = _render_error(
+        "--set-json",
+        f"prowes.extraEnv={json.dumps(literal)}",
+        "--set-json",
+        f"config={json.dumps(config)}",
+    )
+    assert f"prowes.extraEnv must set {name}, a credential of WES instances" in error
+    config_map = [
+        {"name": name, "valueFrom": {"configMapKeyRef": {"name": "wes", "key": "x"}}}
+    ]
+    error = _render_error(
+        "--set-json",
+        f"prowes.extraEnv={json.dumps(config_map)}",
+        "--set-json",
+        f"config={json.dumps(config)}",
+    )
+    assert f"prowes.extraEnv must set {name}, a credential of WES instances" in error
+    secret = [{"name": name, "valueFrom": EXTRA_ENV["valueFrom"]}]
+    docs = _render(
+        "--set-json",
+        f"prowes.extraEnv={json.dumps(secret)}",
+        "--set-json",
+        f"config={json.dumps(config)}",
+    )
+    assert _env(_container(docs, APP))[name]["valueFrom"] == EXTRA_ENV["valueFrom"]
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"custom": None},
+        {"custom": {"wes": None}},
+        {"custom": {"wes": {"backends": None}}},
+        {"custom": "x"},
+    ],
+)
+def test_extra_env_config_without_backends(config: dict[str, Any]) -> None:
+    """`prowes.extraEnv` renders with config sections that hold no backends.
+
+    Args:
+        config: App config of the release.
+    """
+    docs = _render(
+        *WITH_EXTRA_ENV,
+        "--set-json",
+        f"config={json.dumps(config)}",
+    )
+    assert _env(_container(docs, APP))["WES_PASSWORD"] == EXTRA_ENV
 
 
 def test_extra_env_duplicate() -> None:

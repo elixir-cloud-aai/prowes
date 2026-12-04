@@ -3,7 +3,14 @@
 from pathlib import Path
 from typing import Annotated, Any, Literal, Self
 
-from foca.plugins.backends import API_TYPES, BackendList, RegistryEntry, ServiceEntry
+from foca.plugins.backends import (
+    API_TYPES,
+    BackendList,
+    ClientCredentialsConfig,
+    RegistryEntry,
+    ServiceEntry,
+    check_client_credentials,
+)
 from foca.utils.http import MAX_RESPONSE_SIZE
 from foca.utils.misc import generate_id
 from pydantic import (
@@ -37,23 +44,12 @@ class WesServiceEntry(ServiceEntry):
     """WES instance of `custom.wes.backends` (`type: ga4gh-wes`).
 
     The backend entry of FOCA (:py:class:`foca.plugins.backends.ServiceEntry`),
-    with its type, API path (by default that of the WES specification) and
-    their checks; the backend list (:py:class:`Wes`) refuses entries of other
-    types (e.g., `ga4gh-tes`). proWES doesn't authenticate at WES instances
-    yet (#182): `auth` must be `none`.
-
-    Args:
-        auth: Credentials for the WES instance: none (`none`).
-        **data: Other fields of :py:class:`foca.plugins.backends.ServiceEntry`
-            (`type`, `url`, `url_schemes`, `id`, `labels`, `location`,
-            `api_path`).
-
-    Attributes:
-        auth: Credentials for the WES instance.
+    with its type, API path (by default that of the WES specification),
+    credentials (`auth`: `client_credentials` by default, `basic` or `none`;
+    cf. :py:mod:`foca.plugins.backends.credentials`) and their checks; the
+    backend list (:py:class:`Wes`) refuses entries of other types (e.g.,
+    `ga4gh-tes`).
     """
-
-    # Narrower than the credentials of FOCA's entry
-    auth: Literal["none"] = "none"
 
 
 class WesRegistryEntry(RegistryEntry):
@@ -61,19 +57,9 @@ class WesRegistryEntry(RegistryEntry):
 
     The registry entry of FOCA (:py:class:`foca.plugins.backends.RegistryEntry`),
     whose verified WES instances are used, at the API path of the WES
-    specification. proWES doesn't authenticate at WES instances yet (#182):
-    `auth` must be `none`.
-
-    Args:
-        auth: Credentials for the discovered WES instances: none (`none`).
-        **data: Other fields of
-            :py:class:`foca.plugins.backends.RegistryEntry`.
-
-    Attributes:
-        auth: Credentials for the discovered WES instances.
+    specification, with the credentials of the entry (`auth`:
+    `client_credentials` by default, or `none`).
     """
-
-    auth: Literal["none"] = "none"
 
 
 WesBackendEntry = Annotated[
@@ -141,6 +127,11 @@ class Wes(BaseModel):
             as read from its service info, is cached (cf.
             :py:mod:`pro_wes.ga4gh.wes.routing`).
         retry: Retries of requests to WES instances.
+        client_credentials: Client of proWES at its identity provider, whose
+            access tokens WES instances with `auth: client_credentials` get
+            (cf. :py:class:`foca.plugins.backends.ClientCredentialsConfig`);
+            its ID and secret come from the environment variables
+            `PROWES_CLIENT_ID` and `PROWES_CLIENT_SECRET`.
 
     Attributes:
         backends: WES instances that runs may be forwarded to, in order.
@@ -149,6 +140,7 @@ class Wes(BaseModel):
         version_cache_ttl: Seconds that the WES version of a WES instance,
             as read from its service info, is cached.
         retry: Retries of requests to WES instances.
+        client_credentials: Client of proWES at its identity provider.
     """
 
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
@@ -157,6 +149,7 @@ class Wes(BaseModel):
     max_response_size: PositiveInt = MAX_RESPONSE_SIZE
     version_cache_ttl: PositiveInt = 3600
     retry: Retry = Retry()
+    client_credentials: ClientCredentialsConfig = ClientCredentialsConfig()
 
     @model_validator(mode="after")
     def known_versions(self) -> Self:
@@ -189,9 +182,13 @@ class Wes(BaseModel):
         Raises:
             ValueError: An entry of a backend has the type of another API
                 (e.g., `ga4gh-tes`), or two entries have the same identifier
-                (cf. :py:class:`foca.plugins.backends.BackendList`).
+                (cf. :py:class:`foca.plugins.backends.BackendList`); or the
+                entries don't fit the client of proWES (e.g., `auth:
+                client_credentials` without an identity provider; cf.
+                :py:func:`foca.plugins.backends.check_client_credentials`).
         """
         BackendList(self.backends, api=WES_API)
+        check_client_credentials(self.backends, self.client_credentials)
         return self
 
 

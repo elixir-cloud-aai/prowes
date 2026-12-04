@@ -52,6 +52,10 @@ services:
     environment:
       CELERY_BROKER_URL: *broker-url
       GUNICORN_CMD_ARGS: ${GUNICORN_CMD_ARGS:-}
+      # Client of proWES at its identity provider, for WES instances with
+      # `auth: client_credentials` (docs/access-control.md)
+      PROWES_CLIENT_ID: ${PROWES_CLIENT_ID:-}
+      PROWES_CLIENT_SECRET: ${PROWES_CLIENT_SECRET:-}
 
   # Celery worker, which tracks the progress of workflow runs
   prowes-worker:
@@ -59,6 +63,8 @@ services:
     command: ["celery", "-A", "pro_wes.celery_worker", "worker", "-E", "--loglevel=info"]
     environment:
       CELERY_BROKER_URL: *broker-url
+      PROWES_CLIENT_ID: ${PROWES_CLIENT_ID:-}
+      PROWES_CLIENT_SECRET: ${PROWES_CLIENT_SECRET:-}
     # Replaces the image's health check, which probes the app
     healthcheck:
       test: ["CMD-SHELL", "celery -A pro_wes.celery_worker inspect ping --destination celery@$$HOSTNAME --timeout 10"]

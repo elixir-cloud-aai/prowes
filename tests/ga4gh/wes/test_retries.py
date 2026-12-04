@@ -631,11 +631,11 @@ def three_backends(
 
         add_overlay(
             "custom:\n  wes:\n    backends:\n"
-            f"      - type: ga4gh-wes\n        url: {BACKEND_URL}\n"
+            f"      - type: ga4gh-wes\n        auth: none\n        url: {BACKEND_URL}\n"
             '        labels: {wes.version: "1.1"}\n'
-            f"      - type: ga4gh-wes\n        url: {SECOND_URL}\n"
+            f"      - type: ga4gh-wes\n        auth: none\n        url: {SECOND_URL}\n"
             '        labels: {wes.version: "1.1"}\n'
-            f"      - type: ga4gh-wes\n        url: {THIRD_URL}\n"
+            f"      - type: ga4gh-wes\n        auth: none\n        url: {THIRD_URL}\n"
             '        labels: {wes.version: "1.0"}\n' + extra
         )
         return TokenClient(init_app(), token)

@@ -74,16 +74,30 @@ custom:
     backends:
       - type: ga4gh-wes
         url: https://wes-na.cloud.e-infra.cz
+        auth: none
 ```
 
 Runs stored before the upgrade are tracked and canceled at the WES instance
-stored with them.
+stored with them, as long as the backend list still has an entry for it
+(see below).
 
-proWES sends no credentials to WES instances (until authentication,
-[#120](https://github.com/elixir-cloud-aai/prowes/issues/120)): the token of
-the client is no longer passed on, also not for runs stored before the
-upgrade. With authentication off, as in earlier versions, there was none to
-pass on; WES instances must accept requests without credentials.
+Breaking: proWES authenticates at WES instances with credentials of its
+own, by default with a token of its client (`auth: client_credentials`, see
+[Credentials of WES
+instances](access-control.md#credentials-of-wes-instances)): set the
+identity provider in `custom.wes.client_credentials` and the client in the
+environment variables `PROWES_CLIENT_ID` and `PROWES_CLIENT_SECRET`, or set
+`auth: none` on entries of WES instances that require no credentials (as
+the former one in the snippet above); the app doesn't start otherwise (and the Celery
+worker can't track runs). The token of the
+client is no longer passed on, also not for runs stored before the upgrade
+(with authentication off, as in earlier versions, there was none to pass
+on). Runs whose WES instance is not in the backend list get no requests:
+keep the entries of WES instances with runs that are still tracked.
+Workers of earlier versions have no credentials for WES instances: upgrade
+the workers together with the app (e.g., stop the old workers before new
+app instances take runs), so that runs forwarded to WES instances that
+require credentials are tracked by new workers.
 
 ### WES versions
 
@@ -112,8 +126,8 @@ instances](configuration.md#wes-instances)). Check the following:
   proWES's dependencies, or with those of `REQUESTS_CA_BUNDLE` (as before);
   `CURL_CA_BUNDLE` is no longer read.
 - Runs whose WES instance is no longer in `custom.wes.backends` (or no
-  longer listed by a registry entry) are tracked and canceled over `https`
-  at public addresses only.
+  longer listed by a registry entry) get no requests, as proWES has no
+  credentials for it: tracking them fails (`SYSTEM_ERROR`).
 - Run requests are sent as `multipart/form-data`, as the WES API specifies
   (before: `application/x-www-form-urlencoded`).
 - Failed requests are tried again (new: `custom.wes.retry`, by default 3
@@ -525,11 +539,11 @@ WES 1.1, are left out.
 
 ### Tokens and failed runs
 
-Runs submitted without a token are forwarded to the remote WES without an
-`Authorization` header (before: `Authorization: Bearer None`, which WES
-instances that check tokens rejected as an invalid token), and headers of
-one request to the remote WES no longer stick to later ones (e.g., a
-`Content-Type`).
+Requests to WES instances carry proWES's own credentials, if any (see [WES
+instances](#wes-instances); before: `Authorization: Bearer None` for runs
+submitted without a token, which WES instances that check tokens rejected
+as an invalid token), and headers of one request to the remote WES no
+longer stick to later ones (e.g., a `Content-Type`).
 
 Runs whose document has no identifier of the remote run are set to
 `SYSTEM_ERROR` when the Celery worker fails to track them (before: they

@@ -27,7 +27,9 @@ describe the settings.
 The base config lists no WES instance, so proWES refuses runs (`503 Service
 Unavailable`) until you configure one (see [WES
 instances](configuration.md#wes-instances)): put the list into a config
-overlay, e.g., `wes.yaml` next to `docker-compose.yaml`,
+overlay, e.g., `wes.yaml` next to `docker-compose.yaml`; for a WES
+instance that requires no credentials (otherwise, see [Credentials of WES
+instances](access-control.md#credentials-of-wes-instances)):
 
 ```yaml
 custom:
@@ -35,6 +37,7 @@ custom:
     backends:
       - type: ga4gh-wes
         url: https://wes.example.org
+        auth: none
 ```
 
 and mount it into the app with a `docker-compose.override.yaml`:

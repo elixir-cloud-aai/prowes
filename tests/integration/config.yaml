@@ -7,8 +7,8 @@
 # The Celery worker polls it every second. The fake WES of the smoke test
 # (`../smoke/fake_wes.py`, not a backend here) is the identity provider
 # whose access tokens proWES requires, as in the smoke test
-# (`../smoke/config.yaml`); proWES has no credentials for Sapporo, which
-# requires none (#182)
+# (`../smoke/config.yaml`); proWES sends no credentials to Sapporo, which
+# requires none (`auth: none`, #182)
 security:
   auth:
     issuers:
@@ -23,6 +23,7 @@ custom:
       - type: ga4gh-wes
         url: http://sapporo:1122
         api_path: /
+        auth: none
         labels:
           wes.version: "1.1"
         url_schemes:
