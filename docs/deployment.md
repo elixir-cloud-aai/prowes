@@ -80,18 +80,18 @@ helm install prowes deployment -n prowes -f my-values.yaml
 ```
 
 This installs the chart of your checkout, which deploys the `dev` image (see
-[Image](#image)). Each release (from the first one on) has its chart
-attached to its [GitHub
+[Image](#image)). Each release (from the first one on) publishes its chart,
+with the library chart included, which deploys the image of that release:
+as an OCI artifact (`oci://ghcr.io/elixir-cloud-aai/charts/prowes`, with
+the release version as chart version; for pre-releases in SemVer form,
+e.g., `X.Y.Z-rc1` for `vX.Y.Zrc1`), and as a file attached to its [GitHub
 release](https://github.com/elixir-cloud-aai/prowes/releases)
-(`prowes-X.Y.Z.tgz`, with the library chart included), which deploys the
-image of that release; download it, [verify
-it](operations.md#verifying-images-and-charts) and install it in place of
-`deployment`:
+(`prowes-X.Y.Z.tgz`). [Verify it](operations.md#verifying-images-and-charts)
+and install it in place of `deployment`:
 
 ```bash
-gh release download vX.Y.Z --repo elixir-cloud-aai/prowes \
-    --pattern 'prowes-X.Y.Z.tgz*'
-helm install prowes prowes-X.Y.Z.tgz -n prowes -f my-values.yaml
+helm install prowes oci://ghcr.io/elixir-cloud-aai/charts/prowes \
+    --version X.Y.Z -n prowes -f my-values.yaml
 ```
 
 Upgrade with `helm upgrade prowes deployment -n prowes -f my-values.yaml`,

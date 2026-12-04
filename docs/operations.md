@@ -145,12 +145,13 @@ attestation](https://docs.github.com/en/actions/concepts/security/artifact-attes
 of its provenance and a keyless [Sigstore](https://www.sigstore.dev/)
 signature, and then its tags:
 
-- **Releases** (`X.Y.Z`, and `latest` for the highest stable release): the
-  release workflow
+- **Releases** (`X.Y.Z`; for pre-releases, e.g., `X.Y.Zrc1`): the release
+  workflow
   ([`.github/workflows/release.yml`](https://github.com/elixir-cloud-aai/prowes/blob/dev/.github/workflows/release.yml)),
   for a signed version tag `vX.Y.Z`, after approval in the environment
   `release` (see [Versioning and
-  releases](development.md#versioning-and-releases)).
+  releases](development.md#versioning-and-releases)). Releases never tag
+  `latest`.
 - **Commits on `dev`** (`dev` and `sha-<commit>`, the full commit hash): CI
   (jobs `push`, `scan` and `publish` of
   [`.github/workflows/ci.yml`](https://github.com/elixir-cloud-aai/prowes/blob/dev/.github/workflows/ci.yml)),
@@ -160,8 +161,8 @@ signature, and then its tags:
   tagged: the digests of commits that a newer push overtook stay on Docker
   Hub untagged and unsigned, so not every commit has a `sha-<commit>` tag.
 
-Images published before (`latest` until the first release, and tags by
-date, `YYYYMMDD`) are neither scanned, signed nor attested.
+Images published before (`latest`, and tags by date, `YYYYMMDD`) are
+neither scanned, signed nor attested; `latest` is not updated any more.
 
 To check that an image was built by the release workflow for release
 `X.Y.Z` (replace `X.Y.Z` with the version), run (with the [GitHub
@@ -204,10 +205,28 @@ docker buildx imagetools inspect docker.io/elixircloud/prowes:dev \
     --format '{{ json .Provenance }}'
 ```
 
-The Helm chart attached to a release (`prowes-X.Y.Z.tgz`; for
-pre-releases, e.g., `prowes-X.Y.Z-rc1.tgz`) has a GitHub artifact
-attestation of its provenance and a Sigstore bundle with its signature
-(`prowes-X.Y.Z.tgz.sigstore.json`, attached too):
+The Helm chart of a release is published by the release workflow too, as
+an OCI artifact (`oci://ghcr.io/elixir-cloud-aai/charts/prowes`, version
+`X.Y.Z`; for pre-releases, e.g., `X.Y.Z-rc1`) and as a file attached to the
+GitHub release (`prowes-X.Y.Z.tgz`, e.g., `prowes-X.Y.Z-rc1.tgz`). Both
+have a GitHub artifact attestation of their provenance and a Sigstore
+signature: the OCI artifact in the registry, the file in a Sigstore bundle
+(`prowes-X.Y.Z.tgz.sigstore.json`, attached too). To check the OCI artifact
+(replace `X.Y.Z` with the chart version):
+
+```bash
+gh attestation verify oci://ghcr.io/elixir-cloud-aai/charts/prowes:X.Y.Z \
+    --repo elixir-cloud-aai/prowes \
+    --signer-workflow elixir-cloud-aai/prowes/.github/workflows/release.yml \
+    --source-ref refs/tags/vX.Y.Z
+cosign verify ghcr.io/elixir-cloud-aai/charts/prowes:X.Y.Z \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+    --certificate-identity https://github.com/elixir-cloud-aai/prowes/.github/workflows/release.yml@refs/tags/vX.Y.Z
+```
+
+For pre-releases, the tag in `--source-ref` and in `--certificate-identity`
+is the release tag (e.g., `vX.Y.Zrc1`), not the chart version. To check the
+file:
 
 ```bash
 gh release download vX.Y.Z --repo elixir-cloud-aai/prowes \
@@ -225,15 +244,17 @@ cosign verify-blob prowes-X.Y.Z.tgz \
 The scans fail on critical and high vulnerabilities that have a fix, whose
 findings are listed in the repository's code scanning alerts; the release
 workflow scans the release image again before it is published, and a weekly
-workflow (`scan.yml`) scans `latest` from the first stable release on (and
-keeps a full report, findings without a fix included, as a workflow artifact
-of each run). Accepted findings are listed, each with a reason and an expiry
+workflow (`scan.yml`) scans the image of the highest release, from the
+first release on (and keeps a full report, findings without a fix included,
+as a workflow artifact of each run). Accepted findings are listed, each with a reason and an expiry
 date, in
 [`.trivyignore.yaml`](https://github.com/elixir-cloud-aai/prowes/blob/dev/.trivyignore.yaml).
 
 Images published to another Docker Hub organization (forks that set
 `DOCKERHUB_ORG`) are verified the same way, with that organization and the
-fork's repository in place of `elixircloud` and `elixir-cloud-aai/prowes`.
+fork's repository in place of `elixircloud` and `elixir-cloud-aai/prowes`;
+the charts of forks go to the GHCR namespace of the fork's owner
+(`ghcr.io/<owner>/charts/prowes`).
 
 ## Secrets
 
