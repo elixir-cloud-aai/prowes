@@ -96,3 +96,5 @@ jobs:
           image: ${{ env.IMAGE_NAME }}:${{ steps.release.outputs.version }}
           category: release-image
           report: "true"
+          # Code scanning only in this repository, as in `ci.yml`
+          upload: ${{ github.repository_owner == 'elixir-cloud-aai' }}

@@ -709,10 +709,13 @@ jobs:
           fi
           echo "image=${IMAGE_NAME}@${DIGEST}" >> "$GITHUB_OUTPUT"
       - name: Scan image
-        uses: elixir-cloud-aai/.github/actions/scan-image@bf3840c9c072aaf37d6cafe199aaa1994087d1ef # v1.2.0
+        uses: elixir-cloud-aai/.github/actions/scan-image@dcd7fa1486ed33b3d7f680d00510de71bfbfb82e # v1.3.0
         with:
           image: ${{ steps.image.outputs.image }}
           category: image
+          # As the release scan, so that a pip in the image fails before a
+          # tag is pushed
+          fail-on-pip: "true"
           upload: ${{ github.repository_owner == 'elixir-cloud-aai' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) }}
 
   # Attests the build provenance of the scanned digest (GitHub artifact

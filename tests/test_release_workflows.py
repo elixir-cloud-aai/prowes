@@ -230,8 +230,12 @@ def test_release_job_order() -> None:
         "notify": {"prepare", "release-image"},
         "publish": {"prepare", "release-chart"},
     }
-    # No job runs after a failed or skipped one, except `notify`'s condition
-    assert {name for name, job in jobs.items() if "if" in job} == {"notify"}
+    # No job runs after a failed or skipped one; conditions only on `prepare`
+    # (see `test_release_upstream_or_own_organization`) and `notify`
+    assert {name for name, job in jobs.items() if "if" in job} == {
+        "prepare",
+        "notify",
+    }
 
 
 def test_image_name() -> None:
@@ -812,6 +816,21 @@ def test_scheduled_scan_waits_for_release() -> None:
     assert scan["if"] == f"steps.{find['id']}.outputs.version != ''"
     assert scan["with"]["image"] == (
         f"${{{{ env.IMAGE_NAME }}}}:${{{{ steps.{find['id']}.outputs.version }}}}"
+    )
+    # Code scanning only in this repository, not in forks
+    assert scan["with"]["upload"] == (
+        "${{ github.repository_owner == 'elixir-cloud-aai' }}"
+    )
+
+
+def test_release_upstream_or_own_organization() -> None:
+    """Releases run only upstream or in forks with their own `DOCKERHUB_ORG`.
+
+    A fork without it would push to `elixircloud`; every other job needs
+    `prepare` (see `test_release_job_order`), so all of them are skipped.
+    """
+    assert _release()["jobs"]["prepare"]["if"] == (
+        "github.repository_owner == 'elixir-cloud-aai' || vars.DOCKERHUB_ORG != ''"
     )
 
 

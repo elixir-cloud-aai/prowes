@@ -65,8 +65,13 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Only in this repository, or in forks that publish to a Docker Hub
+  # organization of their own (`DOCKERHUB_ORG`, as `publish` in `ci.yml`):
+  # a fork without it would otherwise push to `elixircloud`. All other jobs
+  # need this one, so they are skipped too
   prepare:
     name: Prepare release
+    if: github.repository_owner == 'elixir-cloud-aai' || vars.DOCKERHUB_ORG != ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

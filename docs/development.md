@@ -728,8 +728,10 @@ the scanned ones. The scans fail on critical and high vulnerabilities that
 have a fix, and upload the findings that have a fix (all severities) to code
 scanning (Security tab; only in this repository, not for pull requests from
 forks, nor in the release workflow); findings without a fix appear there
-once a fix is released. The release scan also fails if the image contains
-pip. The weekly scan also uploads a full report, findings without a fix
+once a fix is released. The scans of CI and of the release also fail if the
+image contains pip. The release workflow runs only in this repository and
+in forks that set `DOCKERHUB_ORG` (see [Settings and
+forks](#settings-and-forks)). The weekly scan also uploads a full report, findings without a fix
 included, as the workflow artifact `trivy-report-release-image` of each run
 (`trivy-report.json` and `trivy-report.txt`, a table; Actions tab, workflow
 "Scan"); it is not uploaded to code scanning. Accepted findings are left out
@@ -805,8 +807,8 @@ the same checks (the scan of a local build included, without the upload to
 code scanning) and passes without the secrets, and their weekly scan is
 skipped. Dry-run the release workflow in a fork with `DOCKERHUB_ORG` set
 (and its own `release` environment) on a test tag before the first release
-and after changes to the workflow: the image goes to `elixircloud`
-otherwise.
+and after changes to the workflow; without `DOCKERHUB_ORG`, the release
+workflow of a fork skips all its jobs.
 
 On Read the Docs, the default version is `stable` (the highest release)
 from the first release on, and the default branch is left empty, so that

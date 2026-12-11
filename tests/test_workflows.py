@@ -310,13 +310,16 @@ def test_push_by_digest_only() -> None:
 
 
 def test_scan_upload_upstream_only() -> None:
-    """The scan scans the pushed digest; findings go to upstream only."""
+    """The scan scans the pushed digest, fails on pip; findings go upstream only."""
     steps = _steps("scan")
     assert _expression(steps["Scan image"]["with"]["upload"]) == (
         "github.repository_owner == 'elixir-cloud-aai' && "
         "(github.event_name == 'push' || "
         "github.event.pull_request.head.repo.full_name == github.repository)"
     )
+    # As the release scan (`tests/test_release_workflows.py`), so that a pip
+    # in the image fails before a tag is pushed
+    assert steps["Scan image"]["with"]["fail-on-pip"] == "true"
     # A local build only where nothing is pushed; otherwise the digest
     for name in ("Set up Docker Buildx", "Build image"):
         assert _expression(steps[name]["if"]) == "env.PUBLISH != 'true'", name
