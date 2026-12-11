@@ -304,6 +304,8 @@ MAX_QUERY_LIMIT = 2**62
 class ListRuns(BaseModel):
     """Model for controller config parameters for operation `GET /runs`.
 
+    Its bounds apply to `GET /runs/{run_id}/tasks`, too.
+
     Args:
         default_page_size: Number of runs per page of requests without
             `page_size`; 1 to `max_page_size`.

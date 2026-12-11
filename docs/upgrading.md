@@ -279,9 +279,8 @@ Error responses are problem details (`title`, `status` and `detail`, as
 The served specification declares them too: schema `ProblemDetails`
 replaces `ErrorResponse` (`msg`, `status_code`) in all error responses,
 and `400` (endpoints of a run), `409` (`POST /runs/{run_id}/cancel`),
-`413`, `415` and `503` (`POST /runs`) and `501` (task endpoints) are
-declared. Clients generated from the specification of earlier versions need
-to be generated again.
+`413`, `415` and `503` (`POST /runs`) are declared. Clients generated from
+the specification of earlier versions need to be generated again.
 
 Bad requests that got `500` before get `400` or `415` now: run requests
 that aren't forms (e.g., JSON) get `415 Unsupported Media Type`,
@@ -478,7 +477,12 @@ proWES serves WES 1.1.0 instead of 1.0.1 (see [API](api.md#wes-110)):
   The example of the Helm chart's `config` (`deployment/values.yaml`) has
   the new form.
 - `GET /runs/{run_id}/tasks` and `GET /runs/{run_id}/tasks/{task_id}` are
-  part of the specification and answer `501 Not Implemented` for now.
+  served: read at WES instances of WES 1.1, else from the stored task logs
+  (see [Tasks](api.md#tasks)). Task logs of runs tracked from now on keep
+  the `id` and `tes_uri` of the WES instance; run logs get `task_logs_url`
+  where the WES instance gives one and `server.public_url` is set. Runs
+  stored by earlier versions need no migration: their task logs, without
+  identifiers, get their positions as identifiers.
 - `workflow_engine` and `workflow_engine_version` in `POST /runs` are
   stored and forwarded to WES instances of WES 1.1 only (see [WES
   versions](wes-versions.md#routing)); empty fields choose no engine, as
