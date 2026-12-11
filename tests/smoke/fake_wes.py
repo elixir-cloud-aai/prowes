@@ -11,7 +11,11 @@ order), and, in
 final states only, a standard output of its own
 (`FINAL_STDOUT`) and the exit code once complete, so that the smoke test
 sees what proWES forwarded and that it fetched the final run log.
-`GET /runs` lists all runs it received.
+`GET /runs` lists all runs it received. Each run has the same three tasks
+(`TASKS`), in its run log (`task_logs`); as WES 1.1.0, with identifiers,
+the URL of its tasks (`task_logs_url`) and the task endpoints (`GET
+/runs/{run_id}/tasks`, paged, with page tokens of its own, and `GET
+/runs/{run_id}/tasks/{task_id}`), which WES 1.0.1 doesn't have (`404`).
 
 It implements WES 1.0.1, or the version of the environment variable
 `FAKE_WES_VERSION` (`1.1.0`), in its service info (`service_info()`). As
@@ -255,10 +259,11 @@ def run_log(run_id: str, run: dict[str, Any], now: float) -> dict[str, Any]:
         now: The time, in seconds since the epoch.
 
     Returns:
-        The run log (WES schema `RunLog`).
+        The run log (WES schema `RunLog`); as WES 1.1.0, with the URL of
+        its tasks (`task_logs_url`).
     """
     state = state_of(run, now)
-    return {
+    log = {
         "run_id": run_id,
         "request": run["request"],
         "state": state,
@@ -269,11 +274,60 @@ def run_log(run_id: str, run: dict[str, Any], now: float) -> dict[str, Any]:
             "stderr": "fake stderr",
             "exit_code": 0 if state == "COMPLETE" else None,
         },
-        "task_logs": [],
+        "task_logs": task_logs(),
         "outputs": {
             "workflow_url": run["request"].get("workflow_url"),
             "attachments": run["attachments"],
         },
+    }
+    if version() != "1.0.1":
+        log["task_logs_url"] = f"https://fake-wes-11{BASE_PATH}/runs/{run_id}/tasks"
+    return log
+
+
+TASKS: list[dict[str, Any]] = [
+    {"id": "task-1", "name": "fetch", "cmd": ["fake", "fetch"], "exit_code": 0},
+    {"id": "task-2", "name": "align", "cmd": ["fake", "align"], "exit_code": 0},
+    {"id": "task-3", "name": "report", "cmd": ["fake", "report"], "exit_code": 0},
+]
+"""Tasks of every run (WES schema `TaskLog`)."""
+
+
+def task_logs() -> list[dict[str, Any]]:
+    """Return the task logs of a run log, in the WES version of the fake WES.
+
+    Returns:
+        `TASKS`; as WES 1.0.1, without identifiers (WES schema `Log`).
+    """
+    if version() == "1.0.1":
+        return [
+            {key: value for key, value in task.items() if key != "id"} for task in TASKS
+        ]
+    return TASKS
+
+
+def task_page(query: str) -> dict[str, Any] | None:
+    """Return a page of the tasks of a run (WES 1.1.0).
+
+    Page tokens are `p<position of the first task of the page>`, unlike
+    those of proWES, so that the smoke test sees them passed on.
+
+    Args:
+        query: Query string of the request (`page_size`, `page_token`).
+
+    Returns:
+        The page (WES schema `TaskListResponse`), or `None` if the query is
+        invalid.
+    """
+    params = parse_qs(query)
+    size = (params.get("page_size") or ["10"])[-1]
+    token = (params.get("page_token") or ["p0"])[-1]
+    if not size.isdigit() or int(size) < 1 or not token[1:].isdigit():
+        return None
+    start, end = int(token[1:]), int(token[1:]) + int(size)
+    return {
+        "task_logs": TASKS[start:end],
+        "next_page_token": f"p{end}" if end < len(TASKS) else "",
     }
 
 
@@ -449,7 +503,7 @@ class Handler(BaseHTTPRequestHandler):
         return True
 
     def do_GET(self) -> None:
-        """Serve the identity provider, service info, runs, run log or status."""
+        """Serve the identity provider, service info, runs, run log, status or tasks."""
         if self._serve_idp():
             return
         parts = self._parts()
@@ -465,6 +519,13 @@ class Handler(BaseHTTPRequestHandler):
                     for run_id, run in RUNS.items()
                 ]
                 self._send(HTTPStatus.OK, {"runs": runs, "next_page_token": ""})
+            elif (
+                parts
+                and len(parts) == 4
+                and parts[::2] == ["runs", "tasks"]
+                and version() != "1.0.1"
+            ):
+                self._get_task(parts[1], parts[3])
             elif parts and len(parts) in (2, 3) and parts[0] == "runs":
                 run = RUNS.get(parts[1])
                 if run is None:
@@ -476,10 +537,29 @@ class Handler(BaseHTTPRequestHandler):
                         HTTPStatus.OK,
                         {"run_id": parts[1], "state": state_of(run, now)},
                     )
+                elif parts[2] == "tasks" and version() != "1.0.1":
+                    page = task_page(self.path.partition("?")[2])
+                    if page is None:
+                        self._error(HTTPStatus.BAD_REQUEST, "invalid page")
+                    else:
+                        self._send(HTTPStatus.OK, page)
                 else:
                     self._error(HTTPStatus.NOT_FOUND, "not found")
             else:
                 self._error(HTTPStatus.NOT_FOUND, "not found")
+
+    def _get_task(self, run_id: str, task_id: str) -> None:
+        """Serve a task of a run (WES 1.1.0).
+
+        Args:
+            run_id: Identifier of the run.
+            task_id: Identifier of the task.
+        """
+        task = next((task for task in TASKS if task["id"] == task_id), None)
+        if run_id not in RUNS or task is None:
+            self._error(HTTPStatus.NOT_FOUND, "not found")
+        else:
+            self._send(HTTPStatus.OK, task)
 
     def do_POST(self) -> None:
         """Issue a token of proWES's client, create a run, or cancel one."""

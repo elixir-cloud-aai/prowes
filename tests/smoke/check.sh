@@ -112,6 +112,15 @@ request=(
   'workflow_url=https://example.org/smoke.cwl'
   'workflow_engine_parameters={}'
 )
+# A run that only WES 1.1.0 can run (it chooses the engine), told from the
+# others by its workflow URL
+tasks_request=(
+  "workflow_params=${params}"
+  'workflow_type=CWL'
+  'workflow_type_version=v1.0'
+  'workflow_url=https://example.org/tasks.cwl'
+  'workflow_engine=fake'
+)
 
 check GET /service-info 200 '.type.artifact == "wes" and .type.version == "1.1.0"'
 # The service info is public; all other requests need a valid access token
@@ -175,13 +184,42 @@ token="$(token_of bob)"
 check GET '/runs?page_size=100' 200 "all(.runs[]; .run_id != \"${id}\")"
 check GET "/runs/${id}" 403 '.status == 403'
 check POST "/runs/${id}/cancel" 403 '.status == 403'
+check GET "/runs/${id}/tasks" 403 '.status == 403'
 token="${user_token}"
 # Unknown runs aren't found (lowercase letters, which run identifiers don't
 # have)
 check GET /runs/unknwn 404 '.status == 404'
 check GET /runs/unknwn/status 404 '.status == 404'
-# The task endpoints of WES 1.1.0 aren't served yet (#124)
-check GET "/runs/${id}/tasks" 501 '.status == 501'
+# The tasks of a run at WES 1.0 (the fake WES) are its stored task logs,
+# with their positions as identifiers, paged by proWES; run logs of WES 1.0
+# have no task list URL
+check GET "/runs/${id}/tasks?page_size=2" 200 \
+  '[.task_logs[].id] == ["0", "1"] and .task_logs[1].name == "align" and .next_page_token == "2"'
+check GET "/runs/${id}/tasks?page_size=2&page_token=2" 200 \
+  '[.task_logs[].id] == ["2"] and .next_page_token == ""'
+check GET "/runs/${id}/tasks/1" 200 '.id == "1" and .name == "align"'
+check GET "/runs/${id}/tasks/9" 404 '.status == 404'
+check GET "/runs/${id}" 200 '(has("task_logs_url") | not) and (.task_logs | length) == 3'
+# A run that chooses the engine goes to the fake WES of WES 1.1.0, which
+# serves the tasks: proWES reads them there, with page tokens of the fake
+# WES passed on, and its run log has the URL of the tasks at proWES
+check POST /runs 200 '.run_id | length > 0' "${tasks_request[@]}"
+eleven="$(jq -r .run_id "${body}")"
+await "/runs/${eleven}" '.state == "COMPLETE" and .run_log.stdout == "fake complete"'
+check GET "/runs/${eleven}" 200 \
+  "(.task_logs_url | endswith(\"/ga4gh/wes/v1/runs/${eleven}/tasks\")) and .task_logs[0].id == \"task-1\""
+check GET "/runs/${eleven}/tasks?page_size=2" 200 \
+  '[.task_logs[].id] == ["task-1", "task-2"] and .next_page_token == "p2"'
+check GET "/runs/${eleven}/tasks?page_size=2&page_token=p2" 200 \
+  '[.task_logs[].id] == ["task-3"] and .next_page_token == ""'
+check GET "/runs/${eleven}/tasks/task-2" 200 '.id == "task-2" and .name == "align"'
+check GET "/runs/${eleven}/tasks/task-9" 404 '.status == 404'
+# Page sizes are bounded as for run lists
+check GET "/runs/${eleven}/tasks?page_size=0" 400 '.status == 400'
+# Other users don't read the tasks of a user's runs
+token="$(token_of bob)"
+check GET "/runs/${eleven}/tasks/task-1" 403 '.status == 403'
+token="${user_token}"
 # Runs with credentials in URLs are rejected (`url_credentials: reject`),
 # without echoing them
 check POST /runs 400 '.status == 400 and (.detail | test("credentials")) and (tostring | test("s3cr3t") | not)' \
@@ -228,4 +266,6 @@ docker compose exec -T fake-wes python /smoke/fake_wes.py verify 1 \
   "${request[@]}" 'tags={"fake.hold": "true"}'
 docker compose exec -T fake-wes-11 python /smoke/fake_wes.py verify 0 \
   "${request[@]}"
+docker compose exec -T fake-wes-11 python /smoke/fake_wes.py verify 1 \
+  "${tasks_request[@]}"
 echo "Smoke test passed"
