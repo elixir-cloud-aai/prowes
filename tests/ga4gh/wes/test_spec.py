@@ -21,7 +21,14 @@ import pytest
 import yaml
 
 import pro_wes
-from pro_wes.ga4gh.wes.models import Log, RunLog, ServiceInfoWesBase, State
+from pro_wes.ga4gh.wes.models import (
+    Log,
+    RunLog,
+    ServiceInfoWesBase,
+    State,
+    TaskListResponse,
+    TaskLog,
+)
 
 API_DIR = Path(pro_wes.__file__).parent / "api"
 SPEC_FILE = API_DIR / "20230914.tag_1_1_0.workflow_execution_service.openapi.yaml"
@@ -83,25 +90,6 @@ def _is_error_schema(location: Location, value: Any) -> bool:
     )
 
 
-def _is_task_501(location: Location, value: Any) -> bool:
-    """Tell whether a deviation is the `501` response of a task endpoint.
-
-    Args:
-        location: Location of the deviating value.
-        value: Value in the served specification; not checked.
-
-    Returns:
-        Whether the location is that of the `501` response of a task
-        endpoint.
-    """
-    return (
-        len(location) == 5
-        and location[0] == "paths"
-        and location[1] in TASK_PATHS
-        and location[2:] == ("get", "responses", 501)
-    )
-
-
 # Deviations of the merged specification (vendored file and additions, as
 # FOCA merges them before serving) from the vendored one, by name, as listed
 # in `docs/api.md`: functions of the location and the merged value of a
@@ -136,21 +124,24 @@ ALLOWED_DEVIATIONS: dict[str, Callable[[Location, Any], bool]] = {
     "409 of POST /runs/{run_id}/cancel": lambda loc, _: (
         loc == ("paths", "/runs/{run_id}/cancel", "post", "responses", 409)
     ),
-    "descriptions of 401, 403 and 500 of POST /runs/{run_id}/cancel": lambda loc, _: (
+    "descriptions of 401, 403 and 500 of cancellations and tasks": lambda loc, _: (
         loc
         in {
             (
                 "paths",
-                "/runs/{run_id}/cancel",
-                "post",
+                path,
+                method,
                 "responses",
                 status,
                 "description",
             )
+            for path, method in (
+                ("/runs/{run_id}/cancel", "post"),
+                *((task_path, "get") for task_path in TASK_PATHS),
+            )
             for status in (401, 403, 500)
         }
     ),
-    "501 of the task endpoints": _is_task_501,
     "access tokens (bearer tokens), but for the service info": lambda loc, _: (
         loc in {("security",), ("paths", "/service-info", "get", "security")}
         or loc[:2] == ("components", "securitySchemes")
@@ -161,16 +152,6 @@ ALLOWED_DEVIATIONS: dict[str, Callable[[Location, Any], bool]] = {
         and loc[1] in RUN_PATHS
         and loc[3:] == ("responses", 400)
     ),
-}
-
-# Fields of the specification that proWES doesn't model yet, with the issues
-# that add them; the contract tests fail when one of them is added, so that
-# this list is kept up to date
-NOT_YET_MODELED: dict[str, set[str]] = {
-    # `task_logs_url` (#124)
-    "RunLog": {"task_logs_url"},
-    # fields of task logs (`TaskLog`) beyond those of `Log` (#124)
-    "TaskLog": {"id", "tes_uri"},
 }
 
 
@@ -238,8 +219,7 @@ def test_log_matches_spec(schemas: dict[str, Any]) -> None:
 
 def test_run_log_matches_spec(schemas: dict[str, Any]) -> None:
     """The fields of run logs are those of the specification."""
-    expected = set(schemas["RunLog"]["properties"]) - NOT_YET_MODELED["RunLog"]
-    assert _fields(RunLog) == expected
+    assert _fields(RunLog) == set(schemas["RunLog"]["properties"])
 
 
 def test_service_info_matches_spec(schemas: dict[str, Any]) -> None:
@@ -250,9 +230,18 @@ def test_service_info_matches_spec(schemas: dict[str, Any]) -> None:
 
 
 def test_task_log_matches_spec(schemas: dict[str, Any]) -> None:
-    """Task logs are stored as logs, without the fields of `TaskLog` (#124)."""
+    """The fields of task logs are those of the specification."""
     task_fields = set(schemas["TaskLog"]["allOf"][1]["properties"])
-    assert task_fields - _fields(Log) == NOT_YET_MODELED["TaskLog"]
+    assert _fields(TaskLog) == _fields(Log) | task_fields
+    assert set(schemas["TaskLog"]["required"]) == {"id", "name"}
+    assert TaskLog.model_fields["id"].is_required()
+    assert TaskLog.model_fields["name"].is_required()
+
+
+def test_task_list_response_matches_spec(schemas: dict[str, Any]) -> None:
+    """The fields of task lists are those of the specification."""
+    expected = set(schemas["TaskListResponse"]["properties"])
+    assert _fields(TaskListResponse) == expected
 
 
 def _deviations(base: Any, served: Any, location: Location = ()) -> Iterator[Location]:

@@ -239,6 +239,8 @@ def test_run_request_unknown_parameter(
         ("get", "/runs/{run_id}", "/runs/UNKNOWN"),
         ("get", "/runs/{run_id}/status", "/runs/UNKNOWN/status"),
         ("post", "/runs/{run_id}/cancel", "/runs/UNKNOWN/cancel"),
+        ("get", "/runs/{run_id}/tasks", "/runs/UNKNOWN/tasks"),
+        ("get", "/runs/{run_id}/tasks/{task_id}", "/runs/UNKNOWN/tasks/T1"),
     ],
 )
 def test_run_not_found(
@@ -254,19 +256,75 @@ def test_run_not_found(
     assert response.json()["detail"] == "The requested run wasn't found."
 
 
+TASK_RUN: dict[str, Any] = {
+    "user_id": OWNER,
+    "run_log": {"run_id": "RUNNIN", "state": "RUNNING"},
+    "wes_endpoint": {
+        "host": "https://wes.example.org",
+        "base_path": "/ga4gh/wes/v1",
+        "run_id": "REMOTE1",
+        "wes_version": "1.1",
+    },
+}
+
+
 @pytest.mark.parametrize(
     ("path", "url"),
     [
-        ("/runs/{run_id}/tasks", "/runs/RUN001/tasks"),
-        ("/runs/{run_id}/tasks/{task_id}", "/runs/RUN001/tasks/TASK001"),
+        ("/runs/{run_id}/tasks", "/runs/RUNNIN/tasks"),
+        ("/runs/{run_id}/tasks/{task_id}", "/runs/RUNNIN/tasks/T1"),
     ],
 )
-def test_tasks_not_implemented(
-    path: str, url: str, foca_client: Client, served_spec: dict[str, Any]
+@pytest.mark.parametrize(
+    ("status", "body", "expected"),
+    [
+        (400, b'{"msg": "malformed", "status_code": 400}', 400),
+        (401, b'{"msg": "no token", "status_code": 401}', 401),
+        (403, b'{"msg": "not yours", "status_code": 403}', 403),
+        (500, b'{"msg": "failed", "status_code": 500}', 500),
+        (200, b'{"task_logs": 1, "id": 1}', 500),
+    ],
+    ids=["400", "401", "403", "500", "invalid"],
+)
+def test_tasks_remote_error(
+    foca_client: Client,
+    served_spec: dict[str, Any],
+    mongodb: MongoClient[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+    url: str,
+    status: int,
+    body: bytes,
+    expected: int,
 ) -> None:
-    """The task endpoints get `501`, as declared."""
+    """Task requests that the WES instance refuses get errors, as declared."""
+    mongodb[RUN_DB][RUN_COLLECTION].insert_one(dict(TASK_RUN))
+    monkeypatch.setattr(
+        WesClient,
+        "_send",
+        lambda *_args, **_kwargs: HttpResponse(status=status, content=body),
+    )
     response = foca_client.get(f"{BASE_PATH}{url}")
-    assert_declared_error(served_spec, "get", path, response, 501)
+    assert_declared_error(served_spec, "get", path, response, expected)
+
+
+def test_task_not_found(
+    foca_client: Client,
+    served_spec: dict[str, Any],
+    mongodb: MongoClient[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Unknown tasks get `404`, as declared."""
+    mongodb[RUN_DB][RUN_COLLECTION].insert_one(dict(TASK_RUN))
+    monkeypatch.setattr(
+        WesClient,
+        "_send",
+        lambda *_args, **_kwargs: HttpResponse(status=404, content=b"{}"),
+    )
+    response = foca_client.get(f"{BASE_PATH}/runs/RUNNIN/tasks/T1")
+    path = "/runs/{run_id}/tasks/{task_id}"
+    assert_declared_error(served_spec, "get", path, response, 404)
+    assert response.json()["detail"] == "The requested task wasn't found."
 
 
 def test_cancel_finished_run(

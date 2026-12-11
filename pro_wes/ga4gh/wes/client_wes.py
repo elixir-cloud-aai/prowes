@@ -55,6 +55,7 @@ import logging
 import os
 import time
 from typing import Any
+from urllib.parse import quote, urlencode
 
 from foca import get_custom_config
 from foca.plugins import Backend
@@ -88,6 +89,8 @@ from pro_wes.ga4gh.wes.models import (
     RunRequest,
     RunStatus,
     ServiceInfo,
+    TaskListResponse,
+    TaskLog,
 )
 
 logger = logging.getLogger(__name__)
@@ -123,6 +126,10 @@ NOT_RETRIED_REASONS = frozenset(
 has no allowed address, the URL or the request is invalid, or proWES has no
 credentials for the WES instance: FOCA caches failed token requests for a few
 seconds)."""
+
+DOT_SEGMENTS = frozenset({".", ".."})
+"""Path segments that address other resources than they name (RFC 3986,
+section 5.2.4), which percent-encoding leaves as they are."""
 
 _sleep = time.sleep
 """Function that waits between two tries (replaced in tests)."""
@@ -490,6 +497,107 @@ class WesClient:
             # the body isn't logged (it may be large)
             raise ValueError("invalid response: no run identifier") from None
 
+    def list_tasks(
+        self,
+        run_id: str,
+        page_size: int,
+        page_token: str = "",
+        timeout: float | None = None,
+    ) -> ErrorResponse | TaskListResponse:
+        """Retrieve a page of the tasks of a workflow run (WES 1.1.0).
+
+        Args:
+            run_id: Workflow run identifier at the WES instance.
+            page_size: Number of tasks of the page, at most.
+            page_token: Token of the page, as the WES instance issued it;
+                none (empty) for the first page.
+            timeout: Timeout of the request as a whole, in seconds; by
+                default the client's (`custom.defaults.timeout`).
+
+        Returns:
+            WES API schema `TaskListResponse` if the WES instance answered
+            with a `2xx` status, else `ErrorResponse` with the HTTP status of
+            the response, whatever its body. Cf.
+                `pro_wes/api/20230914.tag_1_1_0.workflow_execution_service.openapi.yaml`
+
+        Raises:
+            pro_wes.exceptions.EngineUnavailable: The request failed, or a
+                response of `2xx` status is no JSON.
+            ValueError: A response of `2xx` status is no `TaskListResponse`.
+        """
+        query: dict[str, str | int] = {"page_size": page_size}
+        if page_token:
+            query["page_token"] = page_token
+        path = f"/runs/{_segment(run_id)}/tasks?{urlencode(query)}"
+        return self._read(path, TaskListResponse, timeout)
+
+    def get_task(
+        self,
+        run_id: str,
+        task_id: str,
+        timeout: float | None = None,
+    ) -> ErrorResponse | TaskLog:
+        """Retrieve a task of a workflow run (WES 1.1.0).
+
+        Args:
+            run_id: Workflow run identifier at the WES instance.
+            task_id: Task identifier.
+            timeout: Timeout of the request as a whole, in seconds; by
+                default the client's (`custom.defaults.timeout`).
+
+        Returns:
+            WES API schema `TaskLog` if the WES instance answered with a
+            `2xx` status, else `ErrorResponse` with the HTTP status of the
+            response, whatever its body. Cf.
+                `pro_wes/api/20230914.tag_1_1_0.workflow_execution_service.openapi.yaml`
+
+        Raises:
+            pro_wes.exceptions.EngineUnavailable: The request failed, or a
+                response of `2xx` status is no JSON.
+            ValueError: A response of `2xx` status is no `TaskLog`, or the
+                task identifier is a dot segment (`.` or `..`), which would
+                address another resource (nothing is sent).
+        """
+        if task_id in DOT_SEGMENTS:
+            raise ValueError("task identifier is a dot segment")
+        path = f"/runs/{_segment(run_id)}/tasks/{_segment(task_id)}"
+        return self._read(path, TaskLog, timeout)
+
+    def _read[T: BaseModel](
+        self, path: str, model: type[T], timeout: float | None
+    ) -> ErrorResponse | T:
+        """Read a resource of the WES API, as a model or an error.
+
+        Args:
+            path: Path of the resource, relative to the WES API, with query.
+            model: Model of successful responses.
+            timeout: Timeout of the request as a whole, in seconds.
+
+        Returns:
+            The body of a `2xx` response as the model, else `ErrorResponse`
+            with the HTTP status of the response, whatever its body.
+
+        Raises:
+            pro_wes.exceptions.EngineUnavailable: The request failed, or a
+                response of `2xx` status is no JSON.
+            ValueError: A response of `2xx` status is no JSON object of the
+                model.
+        """
+        response = self._send("GET", path, timeout=timeout)
+        if not 200 <= response.status < 300:
+            return ErrorResponse(
+                msg=f"WES instance answered with status {response.status}",
+                status_code=response.status,
+            )
+        body = _json(response)
+        if not isinstance(body, dict):
+            raise ValueError(f"invalid response: no {model.__name__}")
+        try:
+            return model(**body)
+        except ValidationError:
+            # the body isn't logged (it may be large)
+            raise ValueError(f"invalid response: no {model.__name__}") from None
+
     def require_listed(self) -> tuple[Backend, ServiceEntry | RegistryEntry]:
         """Get the backend and entry of the WES instance in the backend list.
 
@@ -767,6 +875,19 @@ class WesClient:
                 reason="redirect",
             )
         return response
+
+
+def _segment(value: str) -> str:
+    """Percent-encode a value as one segment of a path.
+
+    Args:
+        value: Value, e.g., an identifier.
+
+    Returns:
+        The value with all characters but unreserved ones percent-encoded,
+        slashes included, so that it stays one segment.
+    """
+    return quote(value, safe="")
 
 
 def _json(response: HttpResponse) -> Any:

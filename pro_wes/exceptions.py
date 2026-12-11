@@ -44,7 +44,7 @@ __all__ = [
     "RunNotCancelable",
     "RunNotFound",
     "StorageUnavailableProblem",
-    "TasksNotServed",
+    "TaskNotFound",
     "TooManyAttachments",
     "Unauthorized",
     "UnsupportedMediaType",
@@ -136,14 +136,6 @@ class NoSuitableEngine(BadRequest):
     """No suitable workflow engine known."""
 
 
-class TasksNotServed(InternalServerError):
-    """The task endpoints of WES 1.1.0 are not served yet (#124).
-
-    `501 Not Implemented` (`exceptions`); FOCA has no error class for it, so
-    it derives from the closest server-side one.
-    """
-
-
 class InvalidAttachmentName(BadRequest):
     """A workflow attachment has no usable file name.
 
@@ -181,8 +173,8 @@ class UnsupportedMediaType(BadRequest):
     """A run request isn't a form (`multipart/form-data` or URL-encoded).
 
     Mapped to `415 Unsupported Media Type` in `exceptions` below; FOCA has
-    no error class for it, so it derives from the closest client-side one
-    (like `TasksNotServed`).
+    no error class for it, so it derives from the closest client-side
+    one.
     """
 
 
@@ -196,6 +188,10 @@ class MissingBoundary(BadRequest):
 
 class RunNotFound(NotFound):
     """Workflow run with given identifier not found."""
+
+
+class TaskNotFound(NotFound):
+    """Task with given identifier not found in a workflow run."""
 
 
 class RunNotCancelable(Conflict):
@@ -338,6 +334,11 @@ exceptions = {
         "detail": "The requested run wasn't found.",
         "status": 404,
     },
+    TaskNotFound: {
+        "title": "Not found",
+        "detail": "The requested task wasn't found.",
+        "status": 404,
+    },
     RunNotCancelable: {
         "title": "Conflict",
         "detail": "The run can't be canceled in its current state.",
@@ -367,11 +368,6 @@ exceptions = {
         "title": "Service unavailable",
         "detail": "No WES instance is available for new runs.",
         "status": 503,
-    },
-    TasksNotServed: {
-        "title": "Not implemented",
-        "detail": "The tasks of runs are not served yet.",
-        "status": 501,
     },
     IdsUnavailableProblem: {
         "title": "Internal server error",

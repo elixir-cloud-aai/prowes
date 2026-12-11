@@ -114,18 +114,42 @@ paths:
         403: *problem
         404: *problem
         500: *problem
+  # Tasks are read at the WES instance of the run (WES 1.1), whose
+  # refusals are passed on as for cancellations, or from the stored task
+  # logs (cf. `list_tasks` and `get_task`)
   /runs/{run_id}/tasks:
     get:
       responses:
-        400: *invalid_parameters
-        401: *problem
-        403: *problem
-        404: *problem
-        500: *problem
-        # proWES extension, until the tasks are served (#124)
-        501: &tasks_not_served
+        400:
           description: >-
-            proWES extension: the tasks of runs are not served yet.
+            proWES extension: the request has unknown or invalid parameters
+            (e.g., a page size out of bounds, or a malformed page token), or
+            the WES instance answered with 400.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        401: &tasks_401
+          description: >-
+            The request is unauthorized, or the WES instance answered with
+            401.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        403: &tasks_403
+          description: >-
+            The requester is not authorized to perform this action, or the
+            WES instance answered with 403.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        404: *problem
+        500: &tasks_500
+          description: >-
+            An unexpected error occurred, or the WES instance answered with
+            another error, sent an invalid response or couldn't be reached.
           content:
             application/json:
               schema:
@@ -133,12 +157,18 @@ paths:
   /runs/{run_id}/tasks/{task_id}:
     get:
       responses:
-        400: *invalid_parameters
-        401: *problem
-        403: *problem
+        400:
+          description: >-
+            proWES extension: the request has unknown or invalid parameters,
+            or the WES instance answered with 400.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        401: *tasks_401
+        403: *tasks_403
         404: *problem
-        500: *problem
-        501: *tasks_not_served
+        500: *tasks_500
   /runs/{run_id}/cancel:
     post:
       responses:
