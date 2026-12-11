@@ -736,7 +736,12 @@ included, as the workflow artifact `trivy-report-release-image` of each run
 of all results. To accept a finding (e.g., if it doesn't affect the app),
 add it to `.trivyignore.yaml` with the affected package versions (`purls`),
 the reason (`statement`) and an expiry date (`expired_at`), after which the
-scans fail again. Signing needs no secrets beyond the Docker Hub ones: it
+scans fail again. While no FOCA image has the fix of a fixable finding in a
+system package, the stage `base` of the `Dockerfile` upgrades that package
+from Debian's signed archive instead (at the version of build time, so that
+rebuilds of the same commit may get newer ones) and checks the fixed
+version; the upgrade goes with the move to a FOCA image that has the fix.
+Signing needs no secrets beyond the Docker Hub ones: it
 uses the workflows' OIDC tokens (permission `id-token: write`).
 
 ### Pins of dependencies
