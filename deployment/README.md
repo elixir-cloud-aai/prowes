@@ -19,6 +19,13 @@ helm install prowes deployment -n prowes \
   --set broker.existingSecret=prowes-broker
 ```
 
+This installs the chart of a checkout. Released charts (with the library
+chart included) are published as OCI artifacts: install one with `helm
+install prowes oci://ghcr.io/elixir-cloud-aai/charts/prowes --version
+X.Y.Z` and the same options, without `helm dependency build` (see [Helm
+chart](https://prowes.readthedocs.io/en/latest/deployment/), including how
+to verify it first).
+
 The WES API requires access tokens: set the trusted issuers and the
 audiences of their tokens in `config.security.auth` (see
 [Authentication](https://prowes.readthedocs.io/en/latest/deployment/#authentication));
