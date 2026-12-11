@@ -290,15 +290,6 @@ def test_get_run_log_and_status(
     assert response.json() == {"run_id": run_id, "state": "UNKNOWN"}
 
 
-@pytest.mark.parametrize("path", ["/runs/ABC123/tasks", "/runs/ABC123/tasks/task1"])
-def test_task_endpoints_not_implemented(foca_client: Client, path: str) -> None:
-    """The task endpoints of WES 1.1.0 aren't served yet (#124): `501`."""
-    response = foca_client.get(f"{BASE_PATH}{path}")
-    assert response.status_code == 501
-    assert response.json()["status"] == 501
-    assert "tasks" in response.json()["detail"]
-
-
 def _engine_fields(request: dict[str, Any]) -> dict[str, Any]:
     """Get the workflow engine fields of a run request that it has.
 

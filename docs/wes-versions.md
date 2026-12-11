@@ -62,7 +62,7 @@ doesn't support); the run then fails as for any rejected run (see
 | Run log (`GET /runs/{run_id}`): `outputs`, `run_log`, `task_logs` | As stored: valid in WES 1.1.0, which allows `Log` objects in `task_logs`. |
 | States (`GET /runs/{run_id}/status`) | As they are: WES 1.1.0 only adds `PREEMPTED`. |
 | Run lists | Not read: proWES lists runs from its database, as `RunSummary` (see [Run lists](api.md#run-lists)). |
-| Tasks (`GET /runs/{run_id}/tasks`) | WES 1.0 has no task endpoints; proWES doesn't serve them yet ([#124](https://github.com/elixir-cloud-aai/prowes/issues/124)). They will be answered from the stored `task_logs`, for all WES instances. |
+| Tasks (`GET /runs/{run_id}/tasks`, `GET /runs/{run_id}/tasks/{task_id}`) | WES 1.0 has no task endpoints: proWES answers from the stored `task_logs` (`Log` objects), with their positions as identifiers (see [Tasks](api.md#tasks)). Runs at WES 1.1 are read at the WES instance. |
 | Service info | Read only for the version (`type`), as it is: WES 1.0 lists the versions of each engine as strings. |
 
 ## Adding a WES version

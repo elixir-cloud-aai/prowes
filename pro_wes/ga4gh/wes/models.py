@@ -336,6 +336,36 @@ class Log(BaseModel):
     system_logs: list[str] | None = None
 
 
+class TaskLog(Log):
+    """Model for the log of a task of a workflow run (WES 1.1.0).
+
+    Cf. `pro_wes/api/20230914.tag_1_1_0.workflow_execution_service.openapi.yaml`
+
+    Attributes:
+        id: Identifier of the task, unique within the run.
+        name: The name of the task (required, unlike in `Log`).
+        tes_uri: URL of the task at a GA4GH TES instance, if any.
+    """
+
+    id: str
+    name: str
+    tes_uri: str | None = None
+
+
+class TaskListResponse(BaseModel):
+    """Model for a page of the tasks of a workflow run (WES 1.1.0).
+
+    Cf. `pro_wes/api/20230914.tag_1_1_0.workflow_execution_service.openapi.yaml`
+
+    Attributes:
+        task_logs: Logs of the tasks of the page.
+        next_page_token: Token of the next page; empty on the last page.
+    """
+
+    task_logs: list[TaskLog] = []
+    next_page_token: str = ""
+
+
 class State(BaseEnum):
     """Enumerator for supported workflow run states.
 
@@ -403,7 +433,11 @@ class RunLog(BaseModel):
         run_id: Unique identifier of workflow run.
         run_log: Log of workflow engine itself.
         state: State of workflow run.
-        task_logs: List of workflow task/job logs.
+        task_logs: List of workflow task/job logs (deprecated in WES 1.1.0):
+            task logs (`TaskLog`) where the WES instance sent them, with
+            identifier and name, else logs (`Log`).
+        task_logs_url: URL of the tasks of the run at proWES (`GET
+            /runs/{run_id}/tasks`); set in responses only, never stored.
 
     Attributes:
         outputs: Name and destination of workflow outputs.
@@ -412,6 +446,7 @@ class RunLog(BaseModel):
         run_log: Log of workflow engine itself.
         state: State of workflow run.
         task_logs: List of workflow task/job logs.
+        task_logs_url: URL of the tasks of the run at proWES.
     """
 
     outputs: dict[str, Any] | None = None
@@ -419,7 +454,8 @@ class RunLog(BaseModel):
     run_id: str | None = None
     run_log: Log | None = None
     state: State = State.UNKNOWN
-    task_logs: list[Log] | None = []
+    task_logs: list[TaskLog | Log] | None = []
+    task_logs_url: str | None = None
 
     # States as their values, also the default (stored as is)
     model_config = ConfigDict(use_enum_values=True, validate_default=True)
@@ -442,6 +478,10 @@ class WesEndpoint(BaseModel):
         wes_version: WES version of the WES instance that the run was
             forwarded in (e.g., `1.0`; cf. :py:mod:`pro_wes.ga4gh.wes.versions`);
             none for runs stored by earlier versions of proWES.
+        has_task_logs_url: Whether a run log of the WES instance had a
+            `task_logs_url` (WES 1.1.0), so that the run log of proWES gets
+            one, too; the URL itself is not kept, as proWES serves the tasks
+            under its own (`GET /runs/{run_id}/tasks`).
 
     Attributes:
         host: Host at which the WES API is served that is processing this
@@ -454,12 +494,15 @@ class WesEndpoint(BaseModel):
         run_id: Identifier for workflow run on external WES endpoint.
         wes_version: WES version of the WES instance that the run was
             forwarded in.
+        has_task_logs_url: Whether a run log of the WES instance had a
+            `task_logs_url`.
     """
 
     host: str
     base_path: str | None = "/ga4gh/wes/v1"
     run_id: str | None = None
     wes_version: str | None = None
+    has_task_logs_url: bool | None = None
 
 
 class DbDocument(BaseModel):

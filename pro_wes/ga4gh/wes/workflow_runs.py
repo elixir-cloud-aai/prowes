@@ -1,5 +1,6 @@
 """Controllers for the `/runs` and children routes."""
 
+from collections.abc import Callable
 from json import dumps, loads
 import logging
 from pathlib import Path
@@ -17,7 +18,8 @@ from flask import request  # ast-grep-ignore: framework-free-tasks
 from foca import get_collection, get_custom_config
 from foca.errors import FieldError, InvalidFieldsProblem, json_pointer
 from foca.utils.misc import generate_id
-from pydantic import ValidationError
+from foca.utils.urls import get_public_url
+from pydantic import TypeAdapter, ValidationError
 from pymongo.collection import Collection
 from pymongo.errors import DuplicateKeyError
 from werkzeug.datastructures import (  # ast-grep-ignore: framework-free-tasks
@@ -41,24 +43,34 @@ from pro_wes.exceptions import (
     RunNotCancelable,
     RunNotFound,
     StorageUnavailableProblem,
+    TaskNotFound,
     TooManyAttachments,
     Unauthorized,
     WesEndpointProblem,
 )
-from pro_wes.ga4gh.wes.client_wes import WesClient
+from pro_wes.ga4gh.wes.client_wes import DOT_SEGMENTS, WesClient
 from pro_wes.ga4gh.wes.models import (
     STORED_CONTEXT,
     Attachment,
     DbDocument,
     ErrorResponse,
+    Log,
     RunId,
     RunLog,
     RunRequest,
     State,
+    TaskListResponse,
+    TaskLog,
     WesEndpoint,
 )
 from pro_wes.ga4gh.wes.routing import SelectedBackend, select_backend
-from pro_wes.ga4gh.wes.versions import ENGINE_FIELDS, downgrade_run_request
+from pro_wes.ga4gh.wes.versions import (
+    ENGINE_FIELDS,
+    OLDEST,
+    WesVersion,
+    downgrade_run_request,
+    parse_supported,
+)
 from pro_wes.tasks.track_run_progress import task__track_run_progress
 from pro_wes.utils.db import DbDocumentConnector
 from pro_wes.utils.db_names import RUN_COLLECTION, RUN_DB
@@ -312,6 +324,91 @@ REMOTE_ERRORS: dict[int, type[Exception]] = {
     401: Unauthorized,
     403: Forbidden,
 }
+
+
+TASKS_VERSION = WesVersion(1, 1)
+"""First WES version with the task endpoints (`GET /runs/{run_id}/tasks`)."""
+
+TASKS_NOT_SERVED = frozenset({404, 405, 501})
+"""Statuses of answers of WES instances to the task endpoints after which
+the stored task logs answer: the WES instance doesn't serve the endpoints,
+or doesn't know the run (e.g., any longer) or the task."""
+
+STORED_TASK_LOGS: TypeAdapter[list[TaskLog | Log] | None] = TypeAdapter(
+    list[TaskLog | Log] | None
+)
+"""Task logs as stored with runs (`run_log.task_logs`)."""
+
+# Largest position of a task that page tokens of stored task logs hold
+# (digits), far below the limit of `int()`
+MAX_TASK_PAGE_TOKEN_DIGITS = 9
+
+
+def _task_page_start(page_token: str) -> int:
+    """Get the position of the first task of a page of stored task logs.
+
+    Page tokens of stored task logs are the position of the first task of
+    the page (`next_page_token` of `GET /runs/{run_id}/tasks`).
+
+    Args:
+        page_token: Page token of the request; empty for the first page.
+
+    Returns:
+        Position of the first task of the page.
+
+    Raises:
+        foca.errors.InvalidFieldsProblem: The page token is malformed
+            (`400`); the token is not echoed.
+    """
+    if page_token == "":
+        return 0
+    if (
+        not page_token.isascii()
+        or not page_token.isdigit()
+        or len(page_token) > MAX_TASK_PAGE_TOKEN_DIGITS
+    ):
+        raise InvalidFieldsProblem(
+            [
+                FieldError(
+                    detail=(
+                        "Must be a next_page_token returned by"
+                        " GET /runs/{run_id}/tasks."
+                    ),
+                    code="invalid-value",
+                    parameter="page_token",
+                )
+            ]
+        )
+    return int(page_token)
+
+
+def _as_sent(task_log: TaskLog) -> dict[str, Any]:
+    """Get a task log of a WES instance with the fields it sent.
+
+    Args:
+        task_log: Task log, as validated.
+
+    Returns:
+        The task log as JSON, without the defaults of fields that the WES
+        instance didn't send (e.g., `cmd`), nor fields without value.
+    """
+    return task_log.model_dump(mode="json", exclude_unset=True, exclude_none=True)
+
+
+def _task_logs_url() -> str | None:
+    """Get the public URL of the tasks of the run of the current request.
+
+    For `GET /runs/{run_id}`: the URL of `GET /runs/{run_id}/tasks` of
+    proWES, built from its public URL (`server.public_url`), never from the
+    request (e.g., its `Host` header), which clients control.
+
+    Returns:
+        The URL, or `None` if proWES has no public URL.
+    """
+    try:
+        return get_public_url(f"{request.path}/tasks")
+    except RuntimeError:
+        return None
 
 
 def _string_values(decoded: dict[str, Any]) -> dict[str, str]:
@@ -656,26 +753,8 @@ class WorkflowRuns:
                 above `custom.list_runs.max_page_size`, or the page token is
                 malformed (`400`).
         """
-        # set query params; page sizes are bounded, so that no request lists
-        # more runs at once (`0` doesn't list all: the specification has
-        # services return at most `page_size` runs)
-        page_size: int = kwargs.get(
-            "page_size", self.config.list_runs.default_page_size
-        )
+        page_size = self._page_size(kwargs)
         page_token = kwargs.get("page_token", "")
-        max_page_size = self.config.list_runs.max_page_size
-        if not 1 <= page_size <= max_page_size:
-            raise InvalidFieldsProblem(
-                [
-                    FieldError(
-                        detail="Must be at least 1."
-                        if page_size < 1
-                        else f"Must be at most {max_page_size}.",
-                        code="too-small" if page_size < 1 else "too-large",
-                        parameter="page_size",
-                    )
-                ]
-            )
 
         # set filters
         filter_dict = {}
@@ -717,6 +796,42 @@ class WorkflowRuns:
 
         return {"next_page_token": next_page_token, "runs": runs}
 
+    def _page_size(self, kwargs: dict[str, Any]) -> int:
+        """Get the page size of a list request, within its bounds.
+
+        Page sizes are bounded, so that no request lists more items at once
+        (`0` doesn't list all: the specification has services return at
+        most `page_size` items). Runs and tasks have the same bounds
+        (`custom.list_runs`).
+
+        Args:
+            kwargs: Keyword arguments of the request.
+
+        Returns:
+            The page size of the request, or `custom.list_runs.default_page_size`.
+
+        Raises:
+            foca.errors.InvalidFieldsProblem: The page size is below 1 or
+                above `custom.list_runs.max_page_size` (`400`).
+        """
+        page_size: int = kwargs.get(
+            "page_size", self.config.list_runs.default_page_size
+        )
+        max_page_size = self.config.list_runs.max_page_size
+        if not 1 <= page_size <= max_page_size:
+            raise InvalidFieldsProblem(
+                [
+                    FieldError(
+                        detail="Must be at least 1."
+                        if page_size < 1
+                        else f"Must be at most {max_page_size}.",
+                        code="too-small" if page_size < 1 else "too-large",
+                        parameter="page_size",
+                    )
+                ]
+            )
+        return page_size
+
     def get_run_log(
         self,
         run_id: str,
@@ -745,6 +860,7 @@ class WorkflowRuns:
             projection={
                 "user_id": True,
                 "run_log": True,
+                "wes_endpoint.has_task_logs_url": True,
                 "_id": False,
             },
         )
@@ -762,7 +878,15 @@ class WorkflowRuns:
             requester=kwargs.get("user_id"),
         )
 
-        return self._run_log_response(run_id=run_id, run_log=document["run_log"])
+        response = self._run_log_response(run_id=run_id, run_log=document["run_log"])
+        # never stored, but never the URL of the WES instance either
+        response.pop("task_logs_url", None)
+        wes_endpoint = document.get("wes_endpoint")
+        if isinstance(wes_endpoint, dict) and wes_endpoint.get("has_task_logs_url"):
+            task_logs_url = _task_logs_url()
+            if task_logs_url is not None:
+                response["task_logs_url"] = task_logs_url
+        return response
 
     def get_run_status(
         self,
@@ -947,6 +1071,299 @@ class WorkflowRuns:
             raise REMOTE_ERRORS.get(response.status_code, EngineRefused)
 
         return {"run_id": run_id}
+
+    def list_tasks(
+        self,
+        run_id: str,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        """Return a page of the tasks of a workflow run (WES 1.1.0).
+
+        Controller for `GET /runs/{run_id}/tasks`. Runs of WES instances of
+        WES 1.1 are asked there, with the credentials of the WES instance
+        (cf. `_remote_tasks()`), and its page tokens are passed on as they
+        are. Runs of WES instances of WES 1.0, or that the WES instance
+        doesn't serve tasks for, are answered from the stored task logs
+        (cf. `_stored_tasks()`), with page tokens of proWES (the position of
+        the first task of the next page).
+
+        Args:
+            run_id: Workflow run identifier.
+            **kwargs: Additional keyword arguments passed along with request.
+
+        Returns:
+            Response object according to WES API schema `TaskListResponse`.
+            Cf. `pro_wes/api/20230914.tag_1_1_0.workflow_execution_service.openapi.yaml`
+
+        Raises:
+            pro_wes.exceptions.Forbidden: The requester is not allowed to
+                access the run, or the WES instance answered with `403`.
+            pro_wes.exceptions.RunNotFound: The requested workflow run is not
+                available.
+            foca.errors.InvalidFieldsProblem: The page size is out of bounds
+                (cf. `GET /runs`), or a page token of proWES is malformed
+                (`400`).
+            pro_wes.exceptions.BadRequest: The WES instance answered with
+                `400`; `401` likewise (`Unauthorized`).
+            pro_wes.exceptions.EngineRefused: The WES instance answered with
+                another error.
+            pro_wes.exceptions.EngineInvalidResponse: The WES instance sent
+                an invalid response, or more tasks than asked for.
+            pro_wes.exceptions.EngineUnavailable: The WES instance couldn't
+                be reached, or its response not read.
+        """
+        document = self._task_run(run_id=run_id, requester=kwargs.get("user_id"))
+        page_size = self._page_size(kwargs)
+        page_token: str = kwargs.get("page_token", "")
+        remote = self._remote_tasks(document)
+        if remote is not None:
+            wes_client, remote_run_id = remote
+            response = self._ask_remote(
+                run_id,
+                lambda: wes_client.list_tasks(
+                    run_id=remote_run_id,
+                    page_size=page_size,
+                    page_token=page_token,
+                    timeout=self.config.defaults.timeout,
+                ),
+            )
+            if isinstance(response, TaskListResponse):
+                if len(response.task_logs) > page_size:
+                    logger.error(
+                        "WES instance at %s sent more tasks of run '%s' than"
+                        " asked for (%d).",
+                        wes_client.url,
+                        run_id,
+                        page_size,
+                    )
+                    raise EngineInvalidResponse
+                # the fields of each task as sent (no defaults added)
+                return {
+                    "task_logs": [
+                        _as_sent(task_log) for task_log in response.task_logs
+                    ],
+                    "next_page_token": response.next_page_token,
+                }
+        tasks = self._stored_tasks(run_id=run_id, document=document)
+        start = _task_page_start(page_token)
+        page = tasks[start : start + page_size]
+        end = start + len(page)
+        return {
+            "task_logs": page,
+            "next_page_token": str(end) if end < len(tasks) else "",
+        }
+
+    def get_task(
+        self,
+        run_id: str,
+        task_id: str,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        """Return a task of a workflow run (WES 1.1.0).
+
+        Controller for `GET /runs/{run_id}/tasks/{task_id}`. As
+        :py:meth:`list_tasks`: asked at WES instances of WES 1.1, else (or
+        if the WES instance doesn't serve tasks, or doesn't know the task)
+        found among the stored task logs.
+
+        Args:
+            run_id: Workflow run identifier.
+            task_id: Task identifier.
+            **kwargs: Additional keyword arguments passed along with request.
+
+        Returns:
+            Response object according to WES API schema `TaskLog`. Cf.
+                `pro_wes/api/20230914.tag_1_1_0.workflow_execution_service.openapi.yaml`
+
+        Raises:
+            pro_wes.exceptions.Forbidden: The requester is not allowed to
+                access the run, or the WES instance answered with `403`.
+            pro_wes.exceptions.RunNotFound: The requested workflow run is not
+                available.
+            pro_wes.exceptions.TaskNotFound: The run has no task of the
+                identifier.
+            pro_wes.exceptions.BadRequest: The WES instance answered with
+                `400`; `401` likewise (`Unauthorized`).
+            pro_wes.exceptions.EngineRefused: The WES instance answered with
+                another error.
+            pro_wes.exceptions.EngineInvalidResponse: The WES instance sent
+                an invalid response.
+            pro_wes.exceptions.EngineUnavailable: The WES instance couldn't
+                be reached, or its response not read.
+        """
+        document = self._task_run(run_id=run_id, requester=kwargs.get("user_id"))
+        remote = self._remote_tasks(document)
+        # dot segments would address other resources at the WES instance
+        if remote is not None and task_id not in DOT_SEGMENTS:
+            wes_client, remote_run_id = remote
+            response = self._ask_remote(
+                run_id,
+                lambda: wes_client.get_task(
+                    run_id=remote_run_id,
+                    task_id=task_id,
+                    timeout=self.config.defaults.timeout,
+                ),
+            )
+            if isinstance(response, TaskLog):
+                return _as_sent(response)
+        for task in self._stored_tasks(run_id=run_id, document=document):
+            if task["id"] == task_id:
+                return task
+        logger.error("Task '%s' of run '%s' not found.", task_id, run_id)
+        raise TaskNotFound
+
+    def _task_run(self, run_id: str, requester: str | None) -> dict[str, Any]:
+        """Get a stored run for its task endpoints, if the requester may read it.
+
+        Args:
+            run_id: Workflow run identifier.
+            requester: Owner of the caller (cf. `_check_access_permission()`).
+
+        Returns:
+            The run, with its owner, task logs and WES instance.
+
+        Raises:
+            pro_wes.exceptions.RunNotFound: The run is not available.
+            pro_wes.exceptions.Forbidden: The requester is not allowed to
+                access the run.
+        """
+        document = self.db_client.find_one(
+            filter={"run_log.run_id": run_id},
+            projection={
+                "user_id": True,
+                "run_log.task_logs": True,
+                "wes_endpoint.host": True,
+                "wes_endpoint.base_path": True,
+                "wes_endpoint.run_id": True,
+                "wes_endpoint.wes_version": True,
+                "_id": False,
+            },
+        )
+        if document is None:
+            logger.error("Run '%s' not found.", run_id)
+            raise RunNotFound
+        self._check_access_permission(
+            resource_id=run_id,
+            owner=document.get("user_id", None),
+            requester=requester,
+        )
+        return document
+
+    @staticmethod
+    def _remote_tasks(document: dict[str, Any]) -> tuple[WesClient, str] | None:
+        """Get the client and remote run to ask for the tasks of a run.
+
+        Args:
+            document: Stored run (cf. `_task_run()`).
+
+        Returns:
+            A client of the WES instance of the run, with its credentials
+            (never the caller's), and the identifier of the run there, if
+            the run has a remote run at a WES instance of WES 1.1 or later
+            (as stored with the run; runs stored without a version count as
+            WES 1.0); otherwise `None`.
+        """
+        wes_endpoint = document.get("wes_endpoint") or {}
+        host = wes_endpoint.get("host")
+        base_path = wes_endpoint.get("base_path")
+        remote_run_id = wes_endpoint.get("run_id")
+        version = parse_supported(wes_endpoint.get("wes_version")) or OLDEST
+        if (
+            not isinstance(host, str)
+            or not host
+            or not isinstance(base_path, str)
+            or not isinstance(remote_run_id, str)
+            or not remote_run_id
+            or version < TASKS_VERSION
+        ):
+            return None
+        return WesClient(host=host, base_path=base_path), remote_run_id
+
+    @staticmethod
+    def _ask_remote[T](run_id: str, ask: Callable[[], ErrorResponse | T]) -> T | None:
+        """Ask the WES instance of a run for tasks, and check its answer.
+
+        Args:
+            run_id: Workflow run identifier, for logs.
+            ask: Request to the WES instance (cf.
+                :py:meth:`pro_wes.ga4gh.wes.client_wes.WesClient.list_tasks`).
+
+        Returns:
+            The answer of the WES instance, or `None` if it doesn't serve the
+            tasks, or doesn't know the run or the task (statuses of
+            `TASKS_NOT_SERVED`), so that the stored task logs answer.
+
+        Raises:
+            pro_wes.exceptions.BadRequest: The WES instance answered with
+                `400`; `401` and `403` likewise (cf. `REMOTE_ERRORS`).
+            pro_wes.exceptions.EngineRefused: The WES instance answered with
+                another error.
+            pro_wes.exceptions.EngineInvalidResponse: The WES instance sent
+                an invalid response.
+            pro_wes.exceptions.EngineUnavailable: The WES instance couldn't
+                be reached, or its response not read.
+        """
+        try:
+            response = ask()
+        except ValueError as exc:
+            logger.error(
+                "WES instance of run '%s' sent an invalid response for its tasks.",
+                run_id,
+            )
+            raise EngineInvalidResponse from exc
+        if not isinstance(response, ErrorResponse):
+            return response
+        if response.status_code in TASKS_NOT_SERVED:
+            logger.info(
+                "WES instance of run '%s' answered for its tasks with status %s;"
+                " answering from the stored task logs.",
+                run_id,
+                response.status_code,
+            )
+            return None
+        logger.error(
+            "WES instance of run '%s' answered for its tasks with status %s.",
+            run_id,
+            response.status_code,
+        )
+        raise REMOTE_ERRORS.get(response.status_code, EngineRefused)
+
+    @staticmethod
+    def _stored_tasks(run_id: str, document: dict[str, Any]) -> list[dict[str, Any]]:
+        """Get the stored task logs of a run as tasks (`TaskLog`).
+
+        The task logs that proWES stored from the run log of the WES
+        instance (`task_logs`; cf. `GET /runs/{run_id}`), in their order.
+        Task logs without identifier (e.g., `Log` objects of WES 1.0) get
+        their position as identifier (from `0`), and their identifier as
+        name if they have none.
+
+        Args:
+            run_id: Workflow run identifier, for logs.
+            document: Stored run (cf. `_task_run()`).
+
+        Returns:
+            Task logs according to WES API schema `TaskLog`, without fields
+            without value.
+
+        Raises:
+            pro_wes.exceptions.InternalServerError: The stored task logs
+                don't conform to their model.
+        """
+        stored = (document.get("run_log") or {}).get("task_logs")
+        try:
+            logs = STORED_TASK_LOGS.validate_python(stored)
+        except ValidationError as exc:
+            logger.error("Task logs of run '%s' don't conform to their model.", run_id)
+            raise InternalServerError from exc
+        tasks: list[dict[str, Any]] = []
+        for position, log in enumerate(logs or []):
+            fields = log.model_dump(mode="json", exclude_none=True)
+            if not isinstance(log, TaskLog):
+                fields["id"] = str(position)
+                fields.setdefault("name", fields["id"])
+            tasks.append(TaskLog(**fields).model_dump(mode="json", exclude_none=True))
+        return tasks
 
     def _create_run_environment(
         self,
