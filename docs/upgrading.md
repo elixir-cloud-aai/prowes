@@ -382,18 +382,18 @@ default command (Gunicorn, see above).
 
 Images of commits on `dev` are tagged `dev` and `sha-<commit>` (the full
 commit hash), and are scanned, signed and attested (see [Verifying
-images](operations.md#verifying-images)); `latest` and tags by date
-(`YYYYMMDD`) are no longer pushed for them. `latest` keeps the last image
-pushed that way until the first release
-([#116](https://github.com/elixir-cloud-aai/prowes/issues/116)), from which
-on it points to the newest release. Deployments that pull `latest` to follow
-`dev` (e.g., releases of the legacy Helm chart, whose default was
-`elixircloud/prowes:latest`, with `imagePullPolicy: Always`) need to pull
-`dev` instead (the default of the rebuilt chart, see [Helm
-chart](#helm-chart-breaking)), or better an existing `sha-<commit>` tag,
-which never moves (commits that a newer push overtook before their image was
-published have none). The tag `dev` exists from the first commit published
-this way.
+images and charts](operations.md#verifying-images-and-charts));
+`latest` and tags by date (`YYYYMMDD`) are no longer pushed. `latest` keeps
+the last image pushed that way and is not updated any more, also not by
+releases, which are tagged with their version only (`X.Y.Z`, see
+[Versioning and releases](development.md#versioning-and-releases)).
+Deployments that pull `latest` (e.g., releases of the legacy Helm chart,
+whose default was `elixircloud/prowes:latest`, with `imagePullPolicy:
+Always`) need to pull a release (`X.Y.Z`), or, to follow `dev`, `dev` (the
+default of the rebuilt chart, see [Helm chart](#helm-chart-breaking)) or
+better an existing `sha-<commit>` tag, which never moves (commits that a
+newer push overtook before their image was published have none). The tag
+`dev` exists from the first commit published this way.
 
 ### Docker Compose
 

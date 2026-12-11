@@ -1,10 +1,11 @@
 # Everything that must pass on pull requests and pushes to `dev`: the pull
 # request title, lint and build, the docs, test, the Helm chart (lint, tests
 # and an installation on kind), run the app with Docker Compose (against a
-# fake WES and against Sapporo), scan the Docker image for known
-# vulnerabilities, and, on pushes, push the Docker image by digest (with SBOM
-# and provenance attestations), scan exactly that digest, then attest, sign
-# (Sigstore) and tag it (as in proTES). Forks, which have none of the
+# fake WES and against Sapporo), the readiness of a release in preparation,
+# scan the Docker image for known vulnerabilities, and, on pushes, push the
+# Docker image by digest (with SBOM and provenance attestations), scan
+# exactly that digest, then attest, sign (Sigstore) and tag it (as in
+# proTES). Forks, which have none of the
 # secrets, run the same checks without these side effects and without
 # uploads to code scanning (as for pull requests from forks), unless they set
 # the repository variable `DOCKERHUB_ORG` to publish to their own
@@ -14,7 +15,9 @@
 # reports; skip jobs with `if:` instead (and allow the skip in the gate).
 # Runs also when a pull request is edited, so that the title check follows
 # the title; all jobs run then, as a run that skipped the tests would report
-# "CI passed" for the commit
+# "CI passed" for the commit. Releases are published by `release.yml`, which
+# requires a successful run of this workflow for the push of the release
+# commit
 name: CI
 
 on:
@@ -78,7 +81,7 @@ jobs:
     permissions: {}
     steps:
       - name: Check PR title
-        uses: elixir-cloud-aai/.github/actions/pr-title@bf3840c9c072aaf37d6cafe199aaa1994087d1ef # v1.2.0
+        uses: elixir-cloud-aai/.github/actions/pr-title@dcd7fa1486ed33b3d7f680d00510de71bfbfb82e # v1.3.0
 
   lint:
     name: Lint
@@ -444,6 +447,125 @@ jobs:
           kubectl logs -n conquest --all-containers --prefix \
             -l conquest.io/managed=conquest --tail=200 || true
 
+  # The release workflow's checks that need no tag, before the immutable tag
+  # exists (as in tes-authz): the curated notes, the pins of the shared
+  # actions and the pins of the dependencies, for the version in
+  # `CITATION.cff` (set by the release preparation, see "Versioning and
+  # releases" in `docs/development.md`) while it has no tag, or its tag is on
+  # this commit. The notes are checked with the checker of the shared action
+  # `publish-release` at the commit that `release.yml` pins (`publish.py
+  # check`, which `prepare` runs with `check-only`), plus a check for TODO;
+  # the pins with `scripts/check_action_pins.py` (each action of
+  # `elixir-cloud-aai/.github` pinned to the commit of the release its
+  # comment names) and `scripts/check_release_pins.py` (which `prepare`
+  # runs). On pull requests and in forks (which often lack the upstream
+  # tags), findings are warnings, so that they don't fail the gate; on
+  # pushes, they fail the run, which the release workflow requires to pass
+  # for the release commit
+  readiness:
+    name: Release readiness
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The scripts use the standard library only
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Find release in preparation
+        id: release
+        env:
+          EVENT: ${{ github.event_name }}
+          SHA: ${{ github.sha }}
+          UPSTREAM: ${{ github.repository_owner == 'elixir-cloud-aai' }}
+        run: |
+          version="$(sed -En "s/^version:[[:space:]]*[\"']?([0-9A-Za-z.+-]+)[\"']?[[:space:]]*(#.*)?$/\1/p" CITATION.cff)"
+          if [[ -z "${version}" ]]; then
+              echo "No version in CITATION.cff: no release in preparation"
+              exit 0
+          fi
+          level=error
+          if [[ "${EVENT}" == "pull_request" || "${UPSTREAM}" != "true" ]]; then
+              level=warning
+          fi
+          # The commit of the tag, if any (of an annotated tag, its peeled
+          # `^{}` line): later commits are skipped, but not the tagged commit
+          # itself (e.g., if it was tagged before this job ran). If the
+          # lookup fails, the release counts as in preparation (warnings) or
+          # the job fails (errors)
+          if ! refs="$(git ls-remote --tags origin "refs/tags/v${version}" "refs/tags/v${version}^{}")"; then
+              echo "::${level}::Could not look up the tag v${version}"
+              [[ "${level}" == "warning" ]] || exit 1
+              refs=""
+          fi
+          tagged="$(awk '{ if (substr($2, length($2) - 2) == "^{}") peeled = $1; else tag = $1 } END { print (peeled != "" ? peeled : tag) }' <<< "${refs}")"
+          if [[ -n "${tagged}" && "${tagged}" != "${SHA}" ]]; then
+              echo "v${version} is tagged: no release in preparation"
+              exit 0
+          fi
+          # The commit of `publish-release` that the release workflow pins;
+          # without one, the notes' format can't be checked (warning or
+          # error) (keys and values also quoted, as
+          # `scripts/check_action_pins.py` reads them)
+          checker="$(sed -En "s#^[[:space:]]*(-[[:space:]]+)?[\"']?uses[\"']?:[[:space:]]*[\"']?elixir-cloud-aai/\\.github/actions/publish-release@([0-9a-f]{40}).*#\\2#p" .github/workflows/release.yml | sort -u)"
+          if [[ ! "${checker}" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::${level}::release.yml must pin publish-release to one commit SHA, found: ${checker:-none}"
+              [[ "${level}" == "warning" ]] || exit 1
+              checker=""
+          fi
+          {
+            echo "version=${version}"
+            echo "level=${level}"
+            echo "checker=${checker}"
+          } >> "${GITHUB_OUTPUT}"
+      # A failure is reported by the next step, at the job's level, along
+      # with the other findings
+      - name: Check out release notes checker
+        id: checker
+        if: ${{ steps.release.outputs.checker != '' }}
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: elixir-cloud-aai/.github
+          ref: ${{ steps.release.outputs.checker }}
+          path: .shared
+          persist-credentials: false
+      - name: Check pins and release notes
+        if: ${{ steps.release.outputs.version != '' }}
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          LEVEL: ${{ steps.release.outputs.level }}
+          CHECKER: ${{ steps.checker.outcome }}
+        run: |
+          status=0
+          python -I scripts/check_action_pins.py . 2> pins.txt || status=1
+          python -I scripts/check_release_pins.py 2>> pins.txt || status=1
+          sed -E "s/^::error( |::)/::${LEVEL}\1/" pins.txt
+          notes="docs/releases/${VERSION}.md"
+          if [[ ! -f "${notes}" ]]; then
+              echo "::${LEVEL}::${notes} is missing: add the curated notes before tagging v${VERSION}"
+              status=1
+          else
+              if grep -n "TODO" "${notes}"; then
+                  echo "::${LEVEL}::${notes} contains TODO: finish the release notes before tagging v${VERSION}"
+                  status=1
+              fi
+              if [[ "${CHECKER}" == "success" ]]; then
+                  python -I .shared/actions/publish-release/publish.py check "${notes}" 2> notes.txt || status=1
+                  sed -E "s/^::error( |::)/::${LEVEL}\1/" notes.txt
+              else
+                  echo "::${LEVEL}::The format of ${notes} was not checked: the checker of publish-release is unavailable"
+                  status=1
+              fi
+          fi
+          if [[ "${LEVEL}" == "error" ]]; then
+              exit "${status}"
+          fi
+
   # On pushes that publish (`PUBLISH`), builds the image once and pushes it
   # by digest only (untagged, with SBOM and provenance attestations,
   # `mode=max`), for `scan` to scan and `publish` to sign and tag (as in
@@ -587,17 +709,20 @@ jobs:
           fi
           echo "image=${IMAGE_NAME}@${DIGEST}" >> "$GITHUB_OUTPUT"
       - name: Scan image
-        uses: elixir-cloud-aai/.github/actions/scan-image@bf3840c9c072aaf37d6cafe199aaa1994087d1ef # v1.2.0
+        uses: elixir-cloud-aai/.github/actions/scan-image@dcd7fa1486ed33b3d7f680d00510de71bfbfb82e # v1.3.0
         with:
           image: ${{ steps.image.outputs.image }}
           category: image
+          # As the release scan, so that a pip in the image fails before a
+          # tag is pushed
+          fail-on-pip: "true"
           upload: ${{ github.repository_owner == 'elixir-cloud-aai' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) }}
 
   # Attests the build provenance of the scanned digest (GitHub artifact
   # attestation, also pushed to the registry), signs it with Sigstore keyless
   # signing (`cosign`, via the workflow's OIDC token) and only then tags
   # exactly that digest, so that the published image is the scanned one; see
-  # "Verifying images" in `docs/operations.md`. Waits for every check,
+  # "Verifying images and charts" in `docs/operations.md`. Waits for every check,
   # `integration` included: a commit that fails any of them is never signed
   # or tagged
   publish:
@@ -606,7 +731,7 @@ jobs:
     timeout-minutes: 30
     # The same expression as `PUBLISH` (`tests/test_workflows.py`)
     if: ${{ github.event_name == 'push' && (github.repository_owner == 'elixir-cloud-aai' || vars.DOCKERHUB_ORG != '') }}
-    needs: [lint, docs, test, chart, chart-install, smoke, integration, push, scan]
+    needs: [lint, docs, test, chart, chart-install, smoke, integration, readiness, push, scan]
     # Docker Hub secrets; the environment only allows branch `dev`
     environment: dev-images
     permissions:
@@ -667,9 +792,9 @@ jobs:
       - name: Sign image
         if: steps.head.outputs.current == 'true'
         run: cosign sign --yes "${IMAGE_NAME}@${DIGEST}"
-      # Tags `dev` and `sha-<commit>` (never `latest`, which is for releases,
-      # #116) point to the scanned and signed digest: a single source is
-      # copied as is
+      # Tags `dev` and `sha-<commit>` (never `latest`, which holds a legacy
+      # image and is not updated any more, see `docs/operations.md`) point
+      # to the scanned and signed digest: a single source is copied as is
       - name: Tag image
         if: steps.head.outputs.current == 'true'
         env:
@@ -695,11 +820,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: always()
-    needs: [title, lint, docs, test, chart, chart-install, smoke, integration, push, scan, publish]
+    needs: [title, lint, docs, test, chart, chart-install, smoke, integration, readiness, push, scan, publish]
     permissions: {}
     steps:
       - name: Check results of all jobs
-        uses: elixir-cloud-aai/.github/actions/gate@bf3840c9c072aaf37d6cafe199aaa1994087d1ef # v1.2.0
+        uses: elixir-cloud-aai/.github/actions/gate@dcd7fa1486ed33b3d7f680d00510de71bfbfb82e # v1.3.0
         with:
           needs: ${{ toJSON(needs) }}
           # `title` is skipped on purpose on pushes and for Dependabot, `push`

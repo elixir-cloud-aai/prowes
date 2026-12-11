@@ -1,0 +1,100 @@
+# Scan the image of the highest release weekly for known vulnerabilities
+# with Trivy, as the `scan` job of `ci.yml` scans the images of pull
+# requests and pushes, so that vulnerabilities found after a release are
+# reported: the findings that have a fix are uploaded to code scanning, a
+# full report (findings without a fix included) is uploaded as the workflow
+# artifact `trivy-report-release-image` (JSON and table), and the workflow
+# fails on critical and high vulnerabilities that have a fix (fixed by a new
+# release). Accepted findings are listed in `.trivyignore.yaml`. The highest
+# release is the highest version (pre-releases included, as all releases
+# are pre-releases until 1.0.0) among the published GitHub releases, whose
+# image tag is the version (`X.Y.Z`; nothing is tagged `latest`, see
+# `release.yml`). Scheduled runs use this workflow (with its pin of the
+# shared action `elixir-cloud-aai/.github/actions/scan-image`) and
+# `.trivyignore.yaml` as on the default branch (`dev`), and file their
+# findings under it, so findings accepted on `dev` after a release apply to
+# the released image too. The image is public, so no Docker Hub secrets are
+# needed; its organization is the repository variable `DOCKERHUB_ORG` (by
+# default `elixircloud`, as in `ci.yml` and `release.yml`; forks set it to
+# the organization they publish to, and forks without it scan nothing).
+
+name: Scan
+
+on:
+  schedule:
+    # Mondays, 05:17 UTC
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One scan at a time, so that an older scan's results don't replace those of
+# a newer one in code scanning
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+env:
+  IMAGE_NAME: docker.io/${{ vars.DOCKERHUB_ORG || 'elixircloud' }}/prowes
+
+jobs:
+  scan:
+    name: Scheduled scan
+    # This repository, or forks that publish their own images
+    if: github.repository_owner == 'elixir-cloud-aai' || vars.DOCKERHUB_ORG != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      security-events: write # upload SARIF to code scanning
+    steps:
+      # For `.trivyignore.yaml`
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The highest version among the tags of the published releases (not
+      # drafts) that are release versions (`vX.Y.Z`, `vX.Y.ZaN`, `vX.Y.ZbN`,
+      # `vX.Y.ZrcN`, as `release.yml` releases them), in the order of PEP
+      # 440 (`X.Y.Za1` < `X.Y.Zb1` < `X.Y.Zrc1` < `X.Y.Z`). Without a
+      # release, the scan is skipped (images published before the first
+      # release are neither scanned nor signed). Fails if the releases can't
+      # be listed, so that a failed lookup doesn't skip the scan unnoticed
+      - name: Find the highest release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tags="$(gh release list --exclude-drafts --limit 1000 --json tagName --jq '.[].tagName')"
+          pattern='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)((a|b|rc)(0|[1-9][0-9]*))?$'
+          keys=""
+          while IFS= read -r tag; do
+              if [[ "${tag}" =~ ${pattern} ]]; then
+                  # Final releases sort after their pre-releases
+                  case "${BASH_REMATCH[5]}" in
+                      a) kind=0 ;;
+                      b) kind=1 ;;
+                      rc) kind=2 ;;
+                      *) kind=3 ;;
+                  esac
+                  keys+="${BASH_REMATCH[1]} ${BASH_REMATCH[2]} ${BASH_REMATCH[3]} ${kind} ${BASH_REMATCH[6]:-0} ${tag#v}"$'\n'
+              fi
+          done <<< "${tags}"
+          version="$(sort -k1,1n -k2,2n -k3,3n -k4,4n -k5,5n <<< "${keys}" | tail -n 1 | cut -d ' ' -f 6)"
+          if [[ -z "${version}" ]]; then
+              echo "::notice::No release yet: skipping the scan"
+              exit 0
+          fi
+          echo "Highest release: ${version}"
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+      - name: Scan image
+        if: steps.release.outputs.version != ''
+        uses: elixir-cloud-aai/.github/actions/scan-image@dcd7fa1486ed33b3d7f680d00510de71bfbfb82e # v1.3.0
+        with:
+          image: ${{ env.IMAGE_NAME }}:${{ steps.release.outputs.version }}
+          category: release-image
+          report: "true"
+          # Code scanning only in this repository, as in `ci.yml`
+          upload: ${{ github.repository_owner == 'elixir-cloud-aai' }}

@@ -2,9 +2,11 @@
 
 They check what actionlint can't: the names of the workflows and jobs, that
 the gate (`CI passed`, the only required check) needs every other job and
-allows only the intended skips, and that the image jobs push, scan and
-publish the image as described in `docs/operations.md` ("Verifying images"),
-with the Docker Hub secrets in those jobs only.
+allows only the intended skips, and that the image jobs of `ci.yml` push,
+scan and publish the image as described in `docs/operations.md` ("Verifying
+images and charts"), with the Docker Hub secrets in those jobs only. The release
+workflows (`release.yml`, `scan.yml`) are tested in
+`tests/test_release_workflows.py`.
 """
 
 from functools import partial
@@ -70,14 +72,18 @@ def _expression(value: str) -> str:
 
 
 def test_workflow_files() -> None:
-    """The only workflow is `ci.yml` (`CI`), until the release workflows."""
+    """The workflows are `ci.yml`, `release.yml` and `scan.yml`."""
     names = {path.name: _load(path)["name"] for path in WORKFLOWS.iterdir()}
-    assert names == {"ci.yml": "CI"}
+    assert names == {"ci.yml": "CI", "release.yml": "Release", "scan.yml": "Scan"}
 
 
 def test_job_names_unique() -> None:
-    """Job names, which name the checks, are unique."""
-    names = [job["name"] for job in _jobs().values()]
+    """Job names, which name the checks, are unique across all workflows."""
+    names = [
+        job["name"]
+        for path in sorted(WORKFLOWS.glob("*.yml"))
+        for job in _load(path)["jobs"].values()
+    ]
     assert len(names) == len(set(names))
 
 
@@ -130,15 +136,35 @@ def test_check_names_of_matrix() -> None:
     assert _check_names({"name": "Lint"}) == "Lint"
 
 
-def test_docs_list_all_jobs() -> None:
-    """The jobs table of `docs/development.md` lists every job, by name.
+def _docs_jobs(heading: str) -> dict[str, str]:
+    """Read the jobs table of a section of `docs/development.md`.
 
-    Matrix jobs are listed with the names of all their checks.
+    Args:
+        heading: The heading of the section (e.g., `## Continuous integration`).
+
+    Returns:
+        The job names, by job ID, as listed in the section.
     """
     text = (ROOT / "docs" / "development.md").read_text(encoding="utf-8")
-    rows = re.findall(r"^\| `([\w-]+)` \| ([^|]+?) \|", text, re.MULTILINE)
+    section = text.split(f"\n{heading}\n", 1)[1]
+    section = re.split(r"^#{1,4} ", section, maxsplit=1, flags=re.MULTILINE)[0]
+    rows = re.findall(r"^\| `([\w-]+)` \| ([^|]+?) \|", section, re.MULTILINE)
     assert len(rows) == len(dict(rows))
-    assert dict(rows) == {job_id: _check_names(job) for job_id, job in _jobs().items()}
+    return dict(rows)
+
+
+def test_docs_list_all_jobs() -> None:
+    """The jobs tables of `docs/development.md` list every job, by name.
+
+    Matrix jobs are listed with the names of all their checks; the release
+    workflow's jobs have a table of their own.
+    """
+    jobs = _docs_jobs("## Continuous integration")
+    assert jobs == {job_id: _check_names(job) for job_id, job in _jobs().items()}
+    release = _load(WORKFLOWS / "release.yml")["jobs"]
+    assert _docs_jobs("### The release workflow") == {
+        job_id: job["name"] for job_id, job in release.items()
+    }
 
 
 def test_gate_needs_all_jobs() -> None:
@@ -284,13 +310,16 @@ def test_push_by_digest_only() -> None:
 
 
 def test_scan_upload_upstream_only() -> None:
-    """The scan scans the pushed digest; findings go to upstream only."""
+    """The scan scans the pushed digest, fails on pip; findings go upstream only."""
     steps = _steps("scan")
     assert _expression(steps["Scan image"]["with"]["upload"]) == (
         "github.repository_owner == 'elixir-cloud-aai' && "
         "(github.event_name == 'push' || "
         "github.event.pull_request.head.repo.full_name == github.repository)"
     )
+    # As the release scan (`tests/test_release_workflows.py`), so that a pip
+    # in the image fails before a tag is pushed
+    assert steps["Scan image"]["with"]["fail-on-pip"] == "true"
     # A local build only where nothing is pushed; otherwise the digest
     for name in ("Set up Docker Buildx", "Build image"):
         assert _expression(steps[name]["if"]) == "env.PUBLISH != 'true'", name
