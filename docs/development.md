@@ -731,8 +731,8 @@ forks, nor in the release workflow); findings without a fix appear there
 once a fix is released. The scans of CI and of the release also fail if the
 image contains pip. The release workflow runs only in this repository and
 in forks that set `DOCKERHUB_ORG` (see [Settings and
-forks](#settings-and-forks)). The weekly scan also uploads a full report, findings without a fix
-included, as the workflow artifact `trivy-report-release-image` of each run
+forks](#settings-and-forks)). The weekly scan also uploads a full report,
+findings without a fix included, as the workflow artifact `trivy-report-release-image` of each run
 (`trivy-report.json` and `trivy-report.txt`, a table; Actions tab, workflow
 "Scan"); it is not uploaded to code scanning. Accepted findings are left out
 of all results. To accept a finding (e.g., if it doesn't affect the app),
