@@ -150,8 +150,8 @@ signature, and then its tags:
   ([`.github/workflows/release.yml`](https://github.com/elixir-cloud-aai/prowes/blob/dev/.github/workflows/release.yml)),
   for a signed version tag `vX.Y.Z`, after approval in the environment
   `release` (see [Versioning and
-  releases](development.md#versioning-and-releases)). Releases never tag
-  `latest`.
+  releases](development.md#versioning-and-releases)). The highest final
+  release (`X.Y.Z`, never a pre-release) is also tagged `latest`.
 - **Commits on `dev`** (`dev` and `sha-<commit>`, the full commit hash): CI
   (jobs `push`, `scan` and `publish` of
   [`.github/workflows/ci.yml`](https://github.com/elixir-cloud-aai/prowes/blob/dev/.github/workflows/ci.yml)),
@@ -161,8 +161,8 @@ signature, and then its tags:
   tagged: the digests of commits that a newer push overtook stay on Docker
   Hub untagged and unsigned, so not every commit has a `sha-<commit>` tag.
 
-Images published before (`latest`, and tags by date, `YYYYMMDD`) are
-neither scanned, signed nor attested; `latest` is not updated any more.
+Images published before (`latest` until the first release since then,
+and tags by date, `YYYYMMDD`) are neither scanned, signed nor attested.
 
 To check that an image was built by the release workflow for release
 `X.Y.Z` (replace `X.Y.Z` with the version), run (with the [GitHub

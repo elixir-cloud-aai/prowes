@@ -531,9 +531,13 @@ info reports it. Builds without Git metadata, such as local Docker builds
 version to the image build (build argument `SETUPTOOLS_SCM_PRETEND_VERSION`).
 Images on Docker Hub (`elixircloud/prowes`) are tagged:
 
-- `X.Y.Z` (e.g., `X.Y.Zrc1` for pre-releases): release `X.Y.Z`. Releases
-  never tag `latest`, which holds a legacy image (last pushed in January
-  2026) and is not updated any more;
+- `X.Y.Z` (e.g., `X.Y.Zrc1` for pre-releases): release `X.Y.Z`;
+- `latest`: the highest final release (`X.Y.Z`) among the version tags on
+  `main`, as in proTES: a release moves it only if it is that release
+  (re-runs and patch releases of older minor versions don't move it back),
+  pre-releases (`X.Y.ZaN`, `X.Y.ZbN`, `X.Y.ZrcN`) never. Until the first
+  final release since the rebuild, `latest` holds a legacy image (last
+  pushed in January 2026);
 - `dev`: the latest commit on `dev`; `sha-<commit>`: commit `<commit>` on
   `dev` (full SHA), to deploy a fixed commit. Only commits that are still the
   head of `dev` when their CI run reaches the image job get images.
