@@ -543,7 +543,27 @@ def test_versions_parsed_by_one_script() -> None:
         assert "BASH_REMATCH" not in (WORKFLOWS / workflow).read_text(), workflow
 
 
+CHART_CHECK = "bash scripts/check_chart_artifact.sh"
+"""The chart check that `release-chart` and `publish` run."""
+
+
 @pytest.mark.parametrize("job", CHART_CHECKS)
+def test_chart_check_step(job: str) -> None:
+    """`release-chart` and `publish` check the chart with one script.
+
+    Both check out the release commit first, for the script.
+
+    Args:
+        job: The job.
+    """
+    steps = _steps(_release()["jobs"][job])
+    assert steps["Check chart"]["run"].strip() == CHART_CHECK
+    (checkout,) = _uses(_release()["jobs"][job], "actions/checkout")
+    assert checkout["with"]["ref"] == "${{ needs.prepare.outputs.sha }}"
+    names = list(steps)
+    assert names.index(checkout["name"]) < names.index("Check chart")
+
+
 @pytest.mark.parametrize(
     ("extra", "rename", "tamper", "empty", "file", "sha256", "passes"),
     [
@@ -576,7 +596,6 @@ def test_versions_parsed_by_one_script() -> None:
 )
 def test_chart_check_runs(
     tmp_path: Path,
-    job: str,
     extra: str | None,
     rename: str | None,
     tamper: bool,
@@ -593,7 +612,6 @@ def test_chart_check_runs(
 
     Args:
         tmp_path: The working directory of the step.
-        job: The job whose check runs.
         extra: A file added to the artifact, if any.
         rename: The name the chart is renamed to in the artifact, if any.
         tamper: Whether the chart's content is changed after packaging.
@@ -602,7 +620,7 @@ def test_chart_check_runs(
         sha256: The checksum output by `prepare` (that of the chart if None).
         passes: Whether the check passes.
     """
-    script = _script("release.yml", job, "Check chart")
+    script = CHART_CHECK
     dist = tmp_path / "dist"
     dist.mkdir()
     chart = dist / CHART

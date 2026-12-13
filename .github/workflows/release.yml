@@ -461,32 +461,21 @@ jobs:
       FILE: ${{ needs.prepare.outputs.chart_file }}
       SHA256: ${{ needs.prepare.outputs.chart_sha256 }}
     steps:
+      # The commit checked by `prepare`, for `scripts/check_chart_artifact.sh`
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.prepare.outputs.sha }}
       - name: Download chart
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: chart
           path: dist/
-      # Any job of the run can overwrite artifacts with the run's token, so
-      # the artifact must be exactly the chart that `prepare` packaged: a
-      # single file with the name and checksum of `prepare`. Hidden files
-      # count too, so that nothing else is in `dist/`
+      # Exactly the chart that `prepare` packaged (any job of the run can
+      # overwrite artifacts): see `scripts/check_chart_artifact.sh`
       - name: Check chart
-        run: |
-          if [[ ! "${FILE}" =~ ^prowes-[0-9A-Za-z.+-]+\.tgz$ ]]; then
-              echo "::error::Invalid chart file name '${FILE}'"
-              exit 1
-          fi
-          if [[ ! "${SHA256}" =~ ^[0-9a-f]{64}$ ]]; then
-              echo "::error::Invalid chart checksum '${SHA256}'"
-              exit 1
-          fi
-          shopt -s nullglob dotglob
-          files=(dist/*)
-          if [[ "${#files[@]}" -ne 1 || "${files[0]}" != "dist/${FILE}" ]]; then
-              echo "::error::Expected one chart in dist/, found: ${files[*]}"
-              exit 1
-          fi
-          echo "${SHA256}  ${files[0]}" | sha256sum --check --strict
+        run: bash scripts/check_chart_artifact.sh
       # OCI references must be lowercase, owners need not be
       - name: Determine chart repository
         id: repository
@@ -661,22 +650,7 @@ jobs:
           path: dist/
       # As in `release-chart`: exactly the chart that `prepare` packaged
       - name: Check chart
-        run: |
-          if [[ ! "${FILE}" =~ ^prowes-[0-9A-Za-z.+-]+\.tgz$ ]]; then
-              echo "::error::Invalid chart file name '${FILE}'"
-              exit 1
-          fi
-          if [[ ! "${SHA256}" =~ ^[0-9a-f]{64}$ ]]; then
-              echo "::error::Invalid chart checksum '${SHA256}'"
-              exit 1
-          fi
-          shopt -s nullglob dotglob
-          files=(dist/*)
-          if [[ "${#files[@]}" -ne 1 || "${files[0]}" != "dist/${FILE}" ]]; then
-              echo "::error::Expected one chart in dist/, found: ${files[*]}"
-              exit 1
-          fi
-          echo "${SHA256}  ${files[0]}" | sha256sum --check --strict
+        run: bash scripts/check_chart_artifact.sh
       # Into `dist/` after the check, which allows only the chart there
       - name: Download chart signature
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
