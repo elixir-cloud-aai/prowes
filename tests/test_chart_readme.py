@@ -190,12 +190,25 @@ def test_main_unversioned(tmp_path: Path, capsys: pytest.CaptureFixture[str]) ->
 
 
 @pytest.mark.parametrize(
-    "tag", ["1.2.3", "latest", "dev", "v1.2.3/../x", "v1..2", "v1.2.3/", ""]
+    "tag",
+    [
+        "1.2.3",
+        "latest",
+        "dev",
+        "v1.2.3/../x",
+        "v1..2",
+        "v1.2.3/",
+        "",
+        # Not release versions (`scripts/release_version.py`)
+        "v1.2",
+        "v1.0.0-rc1",
+        "v01.2.3",
+    ],
 )
 def test_main_invalid_tag(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], tag: str
 ) -> None:
-    """Tags that would change the paths of links are rejected."""
+    """Tags that are no release versions are rejected, before any change."""
     readme = tmp_path / "README.md"
     readme.write_text(f"[a]({DOCS}/latest/)\n")
     assert chart_readme.main([str(readme), tag]) == 1

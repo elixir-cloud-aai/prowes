@@ -12,7 +12,6 @@ the workflows are taken.
 """
 
 import hashlib
-import importlib.util
 import os
 from pathlib import Path
 import re
@@ -491,8 +490,7 @@ def test_chart_version_runs(
 ) -> None:
     """Only versions in their PEP 440 form are released, with a SemVer chart.
 
-    The chart version is the one that `scripts/chart_readme.py` writes into
-    the packaged README.
+    `scripts/chart_readme.py` uses the same parser for the packaged README.
 
     Args:
         tmp_path: The working directory of the step.
@@ -509,13 +507,6 @@ def test_chart_version_runs(
         return
     assert result.returncode == 0, result.stdout + result.stderr
     assert output == f"chart_version={chart_version}\n"
-    spec = importlib.util.spec_from_file_location(
-        "chart_readme", ROOT / "scripts/chart_readme.py"
-    )
-    assert spec and spec.loader
-    chart_readme = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(chart_readme)
-    assert chart_readme.chart_version(version) == chart_version
 
 
 def test_versions_parsed_by_one_script() -> None:

@@ -24,9 +24,22 @@ installing the app.
 
 import argparse
 from collections.abc import Sequence
+import importlib.util
 from pathlib import Path
 import re
 import sys
+
+# The parser of release versions of the release workflow, loaded from its
+# file next to this one (`scripts/` is not a package, and the workflow and
+# the tests run this script with `python -I`, without its directory in
+# `sys.path`)
+_SPEC = importlib.util.spec_from_file_location(
+    "release_version", Path(__file__).with_name("release_version.py")
+)
+if _SPEC is None or _SPEC.loader is None:  # pragma: no cover (a sibling file)
+    raise ImportError("scripts/release_version.py not found")
+release_version = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(release_version)
 
 # Docs on Read the Docs and repository on GitHub (adapt them in apps made from
 # this one)
@@ -42,8 +55,6 @@ FILES_DEV = re.compile(rf"((?i:{re.escape(FILES)}))dev/", re.ASCII)
 # Placeholders of the release version and of the chart version
 VARIABLE = "{{ version }}"
 CHART_VARIABLE = "{{ chart_version }}"
-# Start of the pre-release part of a version (e.g., `rc1` of `1.2.3rc1`)
-PRE_RELEASE = re.compile(r"(?<=[0-9])(?=(?:a|b|rc)[0-9]+$)", re.ASCII)
 
 # Links to versions that move (also forms that aren't rewritten, `stable`,
 # branch `main` and the latest release), which must not be left in the
@@ -59,23 +70,6 @@ UNVERSIONED = re.compile(
     rf"(?:refs/heads/)?(?:dev|main|HEAD){_MOVING}",
     re.ASCII | re.IGNORECASE,
 )
-# Guard against tags that would change the paths of the links (e.g., with
-# `/`); the release workflow checks the tag first (check-release)
-SAFE_TAG = re.compile(r"v[0-9]+(?:\.[0-9]+)*[0-9a-z]*", re.ASCII)
-
-
-def chart_version(version: str) -> str:
-    """Return the chart version of a release version.
-
-    Args:
-        version: Release version, e.g., `1.2.3` or `1.2.3rc1`.
-
-    Returns:
-        The version in SemVer form, as the chart versions of releases (step
-        "Derive chart version" of `.github/workflows/release.yml`), e.g.,
-        `1.2.3` or `1.2.3-rc1`.
-    """
-    return PRE_RELEASE.sub("-", version, count=1)
 
 
 def substitute(markdown: str, version: str) -> str:
@@ -87,11 +81,14 @@ def substitute(markdown: str, version: str) -> str:
 
     Returns:
         The Markdown with `version` in place of `VARIABLE` and its chart
-        version in place of `CHART_VARIABLE`.
+        version (`scripts/release_version.py`, as the release workflow's) in
+        place of `CHART_VARIABLE`.
+
+    Raises:
+        ValueError: If `version` is not a release version.
     """
-    return markdown.replace(VARIABLE, version).replace(
-        CHART_VARIABLE, chart_version(version)
-    )
+    chart_version: str = release_version.parse(version).chart_version
+    return markdown.replace(VARIABLE, version).replace(CHART_VARIABLE, chart_version)
 
 
 def version_links(markdown: str, tag: str) -> str:
@@ -147,7 +144,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("readme", type=Path, help="README to rewrite in place")
     parser.add_argument("tag", help="release tag, e.g., v1.2.3")
     args = parser.parse_args(argv)
-    if not SAFE_TAG.fullmatch(args.tag):
+    # Only release tags, which also can't change the paths of the links
+    # (e.g., with `/`); the release workflow checks the tag first
+    # (check-release, then `release_version.py chart-version`)
+    try:
+        if not args.tag.startswith("v"):
+            raise ValueError(args.tag)
+        release_version.parse(args.tag.removeprefix("v"))
+    except ValueError:
         print(f"::error::Tag '{args.tag}' is not a version tag", file=sys.stderr)
         return 1
     readme: Path = args.readme
