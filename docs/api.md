@@ -217,9 +217,13 @@ tracking](operations.md#run-tracking)):
 - when the WES instance answers `404`, `405` or `501`: it doesn't serve the
   task endpoints, or doesn't know the run (e.g., any longer) or the task.
 
-Stored task logs keep the identifiers of the WES instance (`TaskLog`);
-those without (`Log`, e.g., of WES 1.0) get their position in `task_logs`
-as identifier, from `"0"`, and that as name if they have none. They are
+Stored task logs keep the identifiers of the WES instance (`TaskLog`) if
+they are strings. If no stored task log has one (`Log`, e.g., of WES 1.0),
+their positions in `task_logs` are their identifiers, from `"0"`; otherwise
+those without get their position with the prefix `pos-` (e.g., `"pos-3"`,
+with a suffix such as `"pos-3-1"` if another task has that identifier
+already), so that no two tasks have the same identifier. Task logs without
+name get their identifier as name. They are
 paged with page tokens of proWES: `stored:` and the position of the first
 task of the next page (e.g., `"stored:5"`). The prefix tells them apart from
 page tokens of WES instances: proWES never sends them to the WES instance,

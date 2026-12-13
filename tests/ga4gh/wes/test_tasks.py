@@ -56,17 +56,18 @@ STORED_TASK_LOGS: list[dict[str, Any]] = [
     {"cmd": ["echo"], "exit_code": None},
 ]
 
-# The stored task logs as tasks: logs get their position as identifier, and
-# that as name if they have none
+# The stored task logs as tasks: as some have identifiers, logs without get
+# their position with prefix `pos-` as identifier, and that as name if they
+# have none
 STORED_TASKS: list[dict[str, Any]] = [
     {"id": "t1", "name": "align", "cmd": ["bwa"], "exit_code": 0},
     {
-        "id": "1",
+        "id": "pos-1",
         "name": "sort",
         "cmd": ["samtools"],
         "stdout": "https://x.example.org/o",
     },
-    {"id": "2", "name": "2", "cmd": ["echo"]},
+    {"id": "pos-2", "name": "pos-2", "cmd": ["echo"]},
 ]
 
 
@@ -617,7 +618,7 @@ def test_get_task_remote_error(
 
 
 @pytest.mark.parametrize(
-    ("task_id", "expected"), [("t1", STORED_TASKS[0]), ("2", STORED_TASKS[2])]
+    ("task_id", "expected"), [("t1", STORED_TASKS[0]), ("pos-2", STORED_TASKS[2])]
 )
 def test_get_task_stored(
     foca_client: Client,
@@ -643,8 +644,55 @@ def test_get_task_stored_wes_1_0(
     """Tasks of runs at WES 1.0 are the stored ones, unsent."""
     _insert(mongodb, wes_version="1.0")
     _never_sent(monkeypatch)
-    response = foca_client.get(f"{BASE_PATH}/runs/{RUN_ID}/tasks/1")
+    response = foca_client.get(f"{BASE_PATH}/runs/{RUN_ID}/tasks/pos-1")
     assert response.json() == STORED_TASKS[1]
+
+
+def _stored_ids(
+    foca_client: Client, mongodb: MongoClient[dict[str, Any]], task_logs: list[Any]
+) -> list[str]:
+    """Store task logs with a run at WES 1.0 and list the identifiers of its tasks.
+
+    Args:
+        foca_client: Test client of the app.
+        mongodb: Database of the test.
+        task_logs: Task logs to store.
+
+    Returns:
+        Identifiers of the tasks, in order.
+    """
+    _insert(mongodb, wes_version="1.0")
+    mongodb[RUN_DB][RUN_COLLECTION].update_one(
+        {"run_log.run_id": RUN_ID}, {"$set": {"run_log.task_logs": task_logs}}
+    )
+    response = _tasks(foca_client, "page_size=100")
+    assert response.status_code == 200
+    return [task["id"] for task in response.json()["task_logs"]]
+
+
+@pytest.mark.parametrize(
+    ("task_logs", "expected"),
+    [
+        ([{"name": "a"}, {"cmd": ["b"]}], ["0", "1"]),
+        ([{"id": "1"}, {"name": "b"}], ["1", "pos-1"]),
+        ([{"id": 1, "name": "a"}, {"id": "0", "name": "b"}], ["pos-0", "0"]),
+        ([{"id": "pos-1", "name": "a"}, {"name": "b"}], ["pos-1", "pos-1-1"]),
+    ],
+    ids=["no identifiers", "identifier without name", "integer", "taken"],
+)
+def test_stored_task_ids_unique(
+    foca_client: Client,
+    mongodb: MongoClient[dict[str, Any]],
+    task_logs: list[Any],
+    expected: list[str],
+) -> None:
+    """Positions given as identifiers never equal the identifiers of other tasks.
+
+    Without any (string) identifier, positions are the identifiers (as of
+    WES 1.0); otherwise logs without one get their position with prefix
+    `pos-`, and a suffix if a task has that identifier already.
+    """
+    assert _stored_ids(foca_client, mongodb, task_logs) == expected
 
 
 @pytest.mark.parametrize("wes_version", ["1.0", "1.1"])

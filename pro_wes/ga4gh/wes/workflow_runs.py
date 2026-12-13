@@ -1362,9 +1362,13 @@ class WorkflowRuns:
 
         The task logs that proWES stored from the run log of the WES
         instance (`task_logs`; cf. `GET /runs/{run_id}`), in their order.
-        Task logs without identifier (e.g., `Log` objects of WES 1.0) get
-        their position as identifier (from `0`), and their identifier as
-        name if they have none.
+        Task logs keep their identifier if it is a string (e.g., `TaskLog`
+        objects of WES 1.1). Without any such identifier (e.g., `Log`
+        objects of WES 1.0), their positions are their identifiers (from
+        `0`); otherwise those without get their position with the prefix
+        `pos-` (and suffixes `-1`, `-2` and so on if a task has that
+        identifier already), so that no identifier is given twice. Task
+        logs without name get their identifier as name.
 
         Args:
             run_id: Workflow run identifier, for logs.
@@ -1380,17 +1384,31 @@ class WorkflowRuns:
         """
         stored = (document.get("run_log") or {}).get("task_logs")
         try:
-            logs = STORED_TASK_LOGS.validate_python(stored)
+            logs = STORED_TASK_LOGS.validate_python(stored) or []
         except ValidationError as exc:
             logger.error("Task logs of run '%s' don't conform to their model.", run_id)
             raise InternalServerError from exc
+        # identifiers as stored, also of logs that are no `TaskLog` (e.g.,
+        # without name)
+        known = [
+            entry.get("id") if isinstance(entry, dict) else None
+            for entry in stored or []
+        ]
+        given = {task_id for task_id in known if isinstance(task_id, str)}
+        prefix = "pos-" if given else ""
         tasks: list[dict[str, Any]] = []
-        for position, log in enumerate(logs or []):
+        for position, (log, task_id) in enumerate(zip(logs, known, strict=True)):
             fields = log.model_dump(mode="json", exclude_none=True)
-            if not isinstance(log, TaskLog):
-                fields["id"] = str(position)
-                fields.setdefault("name", fields["id"])
-            tasks.append(TaskLog(**fields).model_dump(mode="json", exclude_none=True))
+            if not isinstance(task_id, str):
+                task_id = candidate = f"{prefix}{position}"
+                suffix = 0
+                while task_id in given:
+                    suffix += 1
+                    task_id = f"{candidate}-{suffix}"
+                given.add(task_id)
+            fields["id"] = task_id
+            fields.setdefault("name", task_id)
+            tasks.append(fields)
         return tasks
 
     def _create_run_environment(
