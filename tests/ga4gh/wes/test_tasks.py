@@ -625,11 +625,51 @@ def test_get_task_remote(
 ) -> None:
     """Tasks of runs at WES 1.1 are read there; identifiers are one segment."""
     _insert(mongodb)
-    requests = _answer(monkeypatch, 200, TASK_LOGS[1])
+    task = {**TASK_LOGS[1], "id": "a b%?"}
+    requests = _answer(monkeypatch, 200, task)
     response = foca_client.get(f"{BASE_PATH}/runs/{RUN_ID}/tasks/a%20b%25%3F")
     assert response.status_code == 200
-    assert response.json() == TASK_LOGS[1]
+    assert response.json() == task
     assert requests == [("GET", f"/runs/{REMOTE_SEGMENT}/tasks/a%20b%25%3F")]
+
+
+def test_get_task_remote_other_task(
+    foca_client: Client,
+    mongodb: MongoClient[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A task of another identifier than asked for is an invalid response."""
+    _insert(mongodb)
+    _answer(monkeypatch, 200, TASK_LOGS[1])
+    response = foca_client.get(f"{BASE_PATH}/runs/{RUN_ID}/tasks/t1")
+    assert response.json() == INVALID_RESPONSE
+
+
+@pytest.mark.parametrize("remote_run_id", [".", ".."])
+def test_tasks_dot_segment_remote_run(
+    foca_client: Client,
+    mongodb: MongoClient[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    remote_run_id: str,
+) -> None:
+    """Remote runs `.` and `..` are never asked: the stored task logs answer.
+
+    As path segments, they would address other resources at the WES
+    instance.
+    """
+    _insert(
+        mongodb,
+        wes_endpoint={
+            "host": BACKEND_URL,
+            "base_path": "/ga4gh/wes/v1",
+            "run_id": remote_run_id,
+            "wes_version": "1.1",
+        },
+    )
+    _never_sent(monkeypatch)
+    assert _tasks(foca_client).json()["task_logs"] == STORED_TASKS
+    response = foca_client.get(f"{BASE_PATH}/runs/{RUN_ID}/tasks/t1")
+    assert response.json() == STORED_TASKS[0]
 
 
 @pytest.mark.parametrize("body", [{"name": "no identifier"}, ["no", "object"]])

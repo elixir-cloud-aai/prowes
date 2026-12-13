@@ -1259,6 +1259,14 @@ class WorkflowRuns:
                 ),
             )
             if isinstance(response, TaskLog):
+                if response.id != task_id:
+                    logger.error(
+                        "WES instance at %s sent another task of run '%s' than"
+                        " asked for.",
+                        wes_client.url,
+                        run_id,
+                    )
+                    raise EngineInvalidResponse
                 return _as_sent(response)
         for task in self._stored_tasks(run_id=run_id, document=document):
             if task["id"] == task_id:
@@ -1328,6 +1336,8 @@ class WorkflowRuns:
             or not isinstance(base_path, str)
             or not isinstance(remote_run_id, str)
             or not remote_run_id
+            # as path segments, they would address other resources there
+            or remote_run_id in DOT_SEGMENTS
             or version < TASKS_VERSION
             # no longer listed: proWES has no credentials for it
             or find_backend(host) is None

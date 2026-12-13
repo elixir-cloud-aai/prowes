@@ -201,11 +201,15 @@ of the request, with the bounds of `GET /runs` (`custom.list_runs`, see
 with the prefix `remote:` (e.g., `"remote:p2"`), which proWES strips before
 it sends them back to the WES instance; page tokens without a prefix are sent
 as they are. So a page token of the WES instance never looks like one of the
-stored task logs (see below), even if it starts with `stored:`. A page with more tasks than asked for is
-an invalid response (`500`, "The remote WES service sent an invalid
+stored task logs (see below), even if it starts with `stored:`. A page
+with more tasks than asked for, or a task of another identifier than asked
+for, is an invalid response (`500`, "The remote WES service sent an invalid
 response."). Task identifiers `.` and `..` are never sent to the WES
 instance (they would address other resources there): they are looked up in
-the stored task logs.
+the stored task logs; so are the tasks of runs whose identifier at the WES
+instance is `.` or `..`. Tasks whose identifier contains `/` are listed, but
+`GET /runs/{run_id}/tasks/{task_id}` can't address them (`404`): `%2F` is
+decoded before routing, as for all path parameters.
 
 The stored task logs answer instead (`task_logs` of the run log, which the
 worker stores from the run log of the WES instance, see [Run
@@ -222,8 +226,8 @@ tracking](operations.md#run-tracking)):
 - when the WES instance answers `404`, `405` or `501`: it doesn't serve the
   task endpoints, or doesn't know the run (e.g., any longer) or the task.
 
-Stored task logs keep the identifiers of the WES instance (`TaskLog`) if
-they are strings. If no stored task log has one (`Log`, e.g., of WES 1.0),
+Stored task logs keep the identifiers (and TES URIs) of the WES instance if
+they are strings, also those of task logs without name. If no stored task log has one (`Log`, e.g., of WES 1.0),
 their positions in `task_logs` are their identifiers, from `"0"`; otherwise
 those without get their position with the prefix `pos-` (e.g., `"pos-3"`,
 with a suffix such as `"pos-3-1"` if another task has that identifier
