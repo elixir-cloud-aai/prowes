@@ -325,6 +325,42 @@ def test_track_run_invalid_log(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.usefixtures("run")
+def test_track_run_task_logs_of_wes_1_1(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Task logs of WES 1.1.0 keep their identifiers and TES URIs.
+
+    Also those that are no `TaskLog` (e.g., without name); the
+    `task_logs_url` of the remote WES is not stored; logs without identifier
+    stay logs (`Log`).
+    """
+    _fake_remote(monkeypatch, [RunStatus(run_id=REMOTE_RUN_ID, state=State.COMPLETE)])
+    monkeypatch.setattr(
+        WesClient,
+        "get_run",
+        lambda *_args, **_kwargs: {
+            "task_logs_url": "https://wes.example.org/ga4gh/wes/v1/runs/R/tasks",
+            "task_logs": [
+                {"id": "t1", "name": "step", "tes_uri": "https://tes.example.org/t1"},
+                {"name": "other"},
+                {"id": "t3", "tes_uri": "https://tes.example.org/t3"},
+                {"id": 4, "name": "integer"},
+            ],
+        },
+    )
+    assert _track() == TASK_ID
+    document = _stored()
+    task_logs = document["run_log"]["task_logs"]
+    assert task_logs[0]["id"] == "t1"
+    assert task_logs[0]["tes_uri"] == "https://tes.example.org/t1"
+    assert "id" not in task_logs[1]
+    assert task_logs[2]["id"] == "t3"
+    assert task_logs[2]["tes_uri"] == "https://tes.example.org/t3"
+    assert task_logs[3].get("id") is None
+    # proWES serves the tasks under its own URL
+    assert "task_logs_url" not in document["run_log"]
+    assert "has_task_logs_url" not in document["wes_endpoint"]
+
+
+@pytest.mark.usefixtures("run")
 def test_track_run_system_logs(monkeypatch: pytest.MonkeyPatch) -> None:
     """System logs of WES 1.1.0 run and task logs are stored."""
     _fake_remote(monkeypatch, [RunStatus(run_id=REMOTE_RUN_ID, state=State.COMPLETE)])

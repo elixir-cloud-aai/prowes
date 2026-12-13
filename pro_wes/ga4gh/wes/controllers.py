@@ -9,7 +9,7 @@ of the request: callers create, list, read and cancel only their own runs.
 """
 
 import logging
-from typing import Any, NoReturn
+from typing import Any
 
 # Flask's request too: `check_run_request_body` runs before Connexion's
 # handling of the request
@@ -19,7 +19,6 @@ from foca.utils.logging import log_traffic
 
 from pro_wes.exceptions import (
     MissingBoundary,
-    TasksNotServed,
     UnsupportedMediaType,
     UrlEncodedAttachment,
 )
@@ -211,28 +210,38 @@ def CancelRun(run_id: str, *args: Any, **kwargs: Any) -> dict[str, str]:
 
 
 @log_traffic
-def ListTasks(run_id: str, *args: Any, **kwargs: Any) -> NoReturn:
-    """Return the tasks of a workflow run (WES 1.1.0).
+def ListTasks(run_id: str, *args: Any, **kwargs: Any) -> dict[str, Any]:
+    """Return a page of the tasks of a workflow run (WES 1.1.0).
 
-    Controller for `GET /runs/{run_id}/tasks`; not served yet (#124).
+    Controller for `GET /runs/{run_id}/tasks`.
 
     Args:
         run_id: Workflow run identifier.
         *args: Positional arguments passed along with request.
         **kwargs: Additional keyword arguments passed along with request.
 
+    Returns:
+        Response object according to WES API schema `TaskListResponse`. Cf.
+            `pro_wes/api/20230914.tag_1_1_0.workflow_execution_service.openapi.yaml`
+
     Raises:
-        pro_wes.exceptions.TasksNotServed: Always (`501 Not Implemented`).
+        pro_wes.exceptions.Forbidden: The run belongs to another caller, or
+            the caller's token has no subject that can own runs (cf.
+            :py:func:`pro_wes.security.current_owner`).
+        pro_wes.exceptions.RunNotFound: The requested workflow run is not
+            available.
     """
-    raise TasksNotServed
+    workflow_run = WorkflowRuns()
+    _set_owner(kwargs)
+    response = workflow_run.list_tasks(run_id=run_id, **kwargs)
+    return response
 
 
 @log_traffic
-def GetTask(run_id: str, task_id: str, *args: Any, **kwargs: Any) -> NoReturn:
+def GetTask(run_id: str, task_id: str, *args: Any, **kwargs: Any) -> dict[str, Any]:
     """Return a task of a workflow run (WES 1.1.0).
 
-    Controller for `GET /runs/{run_id}/tasks/{task_id}`; not served yet
-    (#124).
+    Controller for `GET /runs/{run_id}/tasks/{task_id}`.
 
     Args:
         run_id: Workflow run identifier.
@@ -240,10 +249,23 @@ def GetTask(run_id: str, task_id: str, *args: Any, **kwargs: Any) -> NoReturn:
         *args: Positional arguments passed along with request.
         **kwargs: Additional keyword arguments passed along with request.
 
+    Returns:
+        Response object according to WES API schema `TaskLog`. Cf.
+            `pro_wes/api/20230914.tag_1_1_0.workflow_execution_service.openapi.yaml`
+
     Raises:
-        pro_wes.exceptions.TasksNotServed: Always (`501 Not Implemented`).
+        pro_wes.exceptions.Forbidden: The run belongs to another caller, or
+            the caller's token has no subject that can own runs (cf.
+            :py:func:`pro_wes.security.current_owner`).
+        pro_wes.exceptions.RunNotFound: The requested workflow run is not
+            available.
+        pro_wes.exceptions.TaskNotFound: The run has no task of the
+            identifier.
     """
-    raise TasksNotServed
+    workflow_run = WorkflowRuns()
+    _set_owner(kwargs)
+    response = workflow_run.get_task(run_id=run_id, task_id=task_id, **kwargs)
+    return response
 
 
 def check_run_request_body() -> None:

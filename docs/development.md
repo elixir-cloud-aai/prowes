@@ -231,6 +231,12 @@ repository variable (before: a secret, which the workflow no longer reads).
 [Verifying images](operations.md#verifying-images) for what the image jobs
 publish.
 
+While no FOCA image has the fix of a fixable finding in a system package,
+the stage `base` of the `Dockerfile` upgrades that package from Debian's
+signed archive instead (at the version of build time, so that rebuilds of
+the same commit may get newer ones) and checks the fixed version; the
+upgrade goes with the move to a FOCA image that has the fix.
+
 ## Smoke test
 
 The smoke test
@@ -239,8 +245,10 @@ deploys proWES with Docker Compose, as `docker-compose.yaml` does (app,
 Celery worker, MongoDB, RabbitMQ), against a fake WES (`fake_wes.py`)
 instead of a real one. It creates runs, which proWES forwards to the fake
 WES, waits until the Celery worker has tracked them to their final state,
-and checks the run list, the run logs, the run status, the cancellation of
-a run and that the fake WES got the runs as sent. The fake WES is also the
+and checks the run list, the run logs, the run status, the tasks of runs
+(read at the fake WES of WES 1.1.0, and from the stored task logs for the
+one of WES 1.0.1), the cancellation of a run and that the fake WES got the
+runs as sent. The fake WES is also the
 identity provider whose access tokens proWES requires: the test checks that
 requests without a valid token are rejected and that users see only their
 own runs. It needs Docker Compose, curl and jq. Run it from the repository
@@ -417,8 +425,8 @@ node; proWES, its worker and the fake WES join kind's Docker network
 (`kind`) to reach it. For each of the workflow types Snakemake (`SMK`,
 the Snakefiles of the WESkit test) and WDL (the workflows of
 `tests/integration/conquest/workflows/`), the test creates a run that
-completes (its run log, its task at Conquest, the run list and, for WDL,
-its output file), one that fails (`EXECUTOR_ERROR`), and one that is
+completes (its run log, its task at Conquest and through proWES, the run
+list and, for WDL, its output file), one that fails (`EXECUTOR_ERROR`), and one that is
 canceled while it runs (also at Conquest, whose runner and task Pods must
 be gone). Run it from the repository root, with kind, kubectl and helm,
 and a kubeconfig of its own outside the repository (so that the cluster's
@@ -472,7 +480,8 @@ Where Conquest differs from WES 1.1.0, the test accommodates it:
   `workflow_type_versions`, with WDL `1.0`.
 - Its run logs have no exit code, and `stdout` is an `s3://` URL of its
   object store; the test checks the exit code of the run's task at
-  Conquest (`GET /runs/{run_id}/tasks`). Only WDL runs list outputs, as
+  Conquest (`GET /runs/{run_id}/tasks`), and through proWES (the list
+  and the task by its identifier). Only WDL runs list outputs, as
   `s3://` URLs; the test reads the WDL greeting from the S3 server.
 - Its Nextflow runs (`NFL`) aren't covered: Conquest's Nextflow runner
   hands the repository to Nextflow (`nextflow run <repository> -r

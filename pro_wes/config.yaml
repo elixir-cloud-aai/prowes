@@ -223,9 +223,10 @@ custom:
     # Runs with credentials in URLs (`https://user:password@host/...`):
     # `reject` (`400 Bad Request`) or `strip` (remove the credentials)
     url_credentials: reject
-  # `GET /runs`
+  # `GET /runs`, and `GET /runs/{run_id}/tasks`
   list_runs:
-    # Runs per page of requests without `page_size` (1 to `max_page_size`)
+    # Runs (tasks) per page of requests without `page_size` (1 to
+    # `max_page_size`)
     default_page_size: 5
     # Largest `page_size`; larger ones, and those below 1, get `400 Bad
     # Request`

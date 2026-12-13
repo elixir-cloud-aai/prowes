@@ -225,7 +225,8 @@ credentials, set `auth: none` on their entries.
 Set `config.server.public_url` to the root URL of proWES, without the API
 path (e.g., `https://<hostName>`, plus the path prefix of a reverse proxy, if
 any), so that proWES never forwards runs to itself, e.g., when a registry
-lists it; with registry entries, the app doesn't start without it.
+lists it, and so that run logs get the URL of their tasks at proWES
+(`task_logs_url`); with registry entries, the app doesn't start without it.
 
 ## Image
 

@@ -26,6 +26,7 @@ from pymongo.errors import PyMongoError
 __all__ = [
     "AttachmentTooLarge",
     "BadRequest",
+    "EngineCredentialsRefused",
     "EngineInvalidResponse",
     "EngineOutcomeUnknown",
     "EngineProblem",
@@ -44,7 +45,7 @@ __all__ = [
     "RunNotCancelable",
     "RunNotFound",
     "StorageUnavailableProblem",
-    "TasksNotServed",
+    "TaskNotFound",
     "TooManyAttachments",
     "Unauthorized",
     "UnsupportedMediaType",
@@ -117,6 +118,16 @@ class EngineRefused(EngineProblem):
     """
 
 
+class EngineCredentialsRefused(EngineRefused):
+    """The external workflow engine refused the credentials of proWES.
+
+    It answered a request that carried the credentials of proWES (never
+    the client's), e.g., for the tasks of a run, with `401` or `403`: a
+    problem of proWES's configuration or of the WES instance, not of the
+    client's credentials.
+    """
+
+
 class EngineInvalidResponse(EngineProblem):
     """The external workflow engine sent an invalid response.
 
@@ -134,14 +145,6 @@ class NoBackendAvailable(ServiceUnavailable):
 
 class NoSuitableEngine(BadRequest):
     """No suitable workflow engine known."""
-
-
-class TasksNotServed(InternalServerError):
-    """The task endpoints of WES 1.1.0 are not served yet (#124).
-
-    `501 Not Implemented` (`exceptions`); FOCA has no error class for it, so
-    it derives from the closest server-side one.
-    """
 
 
 class InvalidAttachmentName(BadRequest):
@@ -181,8 +184,8 @@ class UnsupportedMediaType(BadRequest):
     """A run request isn't a form (`multipart/form-data` or URL-encoded).
 
     Mapped to `415 Unsupported Media Type` in `exceptions` below; FOCA has
-    no error class for it, so it derives from the closest client-side one
-    (like `TasksNotServed`).
+    no error class for it, so it derives from the closest client-side
+    one.
     """
 
 
@@ -196,6 +199,10 @@ class MissingBoundary(BadRequest):
 
 class RunNotFound(NotFound):
     """Workflow run with given identifier not found."""
+
+
+class TaskNotFound(NotFound):
+    """Task with given identifier not found in a workflow run."""
 
 
 class RunNotCancelable(Conflict):
@@ -338,6 +345,11 @@ exceptions = {
         "detail": "The requested run wasn't found.",
         "status": 404,
     },
+    TaskNotFound: {
+        "title": "Not found",
+        "detail": "The requested task wasn't found.",
+        "status": 404,
+    },
     RunNotCancelable: {
         "title": "Conflict",
         "detail": "The run can't be canceled in its current state.",
@@ -351,6 +363,11 @@ exceptions = {
     EngineRefused: {
         "title": "Internal server error",
         "detail": "The remote WES service answered with an error.",
+        "status": 500,
+    },
+    EngineCredentialsRefused: {
+        "title": "Internal server error",
+        "detail": "The remote WES service refused the credentials of proWES.",
         "status": 500,
     },
     EngineInvalidResponse: {
@@ -367,11 +384,6 @@ exceptions = {
         "title": "Service unavailable",
         "detail": "No WES instance is available for new runs.",
         "status": 503,
-    },
-    TasksNotServed: {
-        "title": "Not implemented",
-        "detail": "The tasks of runs are not served yet.",
-        "status": 501,
     },
     IdsUnavailableProblem: {
         "title": "Internal server error",

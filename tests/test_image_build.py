@@ -2,8 +2,10 @@
 
 The image build downloads packages only with hash checks: the runtime
 dependencies and the build requirements of the app (`build-system.requires`)
-are both exported from the lock (`uv.lock`), with their hashes. The
-build context is tested in `tests/test_build_context.py`.
+are both exported from the lock (`uv.lock`), with their hashes. System
+packages that the stage `base` upgrades come from Debian's signed archive
+instead, at the versions of build time. The build context is tested in
+`tests/test_build_context.py`.
 """
 
 import os
@@ -342,3 +344,33 @@ def test_uv_mounted_only() -> None:
     for options, commands in uses:
         assert "--mount=from=uv,source=/uv,target=/usr/local/bin/uv" in options
         assert commands[0] == "export UV_NO_CACHE=1 UV_PYTHON_DOWNLOADS=never"
+
+
+def test_base_stage_upgrades_openssl_glibc() -> None:
+    """All later stages get the fixed OpenSSL and glibc (see the Dockerfile).
+
+    As root, from fresh package lists (a failed fetch fails the build), which
+    are removed again, without prompts; the build fails unless the fixed
+    versions (or later ones) are installed; then back to the non-root user of
+    the FOCA image.
+    """
+    text = DOCKERFILE.read_text(encoding="utf-8")
+    base_stage = text.partition(" AS base\n")[2].partition(" AS build\n")[0]
+    # the step as root, between switching to root and back to the user
+    root_part = base_stage.partition("\nUSER root\n")[2]
+    step, found, _ = root_part.partition("\nUSER 1000\n")
+    assert found, base_stage
+    command = " ".join(step.replace("\\\n", " ").split())
+    assert command.startswith("RUN apt-get update --error-on=any "), command
+    for part in (
+        "DEBIAN_FRONTEND=noninteractive",
+        "apt-get install -y --no-install-recommends --only-upgrade",
+        "--force-confold",
+        "libssl3t64 openssl openssl-provider-legacy libc6 libc-bin",
+        "rm -rf /var/lib/apt/lists/*",
+        "&& dpkg --compare-versions \"$(dpkg-query -W -f='${Version}' libssl3t64)\""
+        " ge 3.5.10-1~deb13u1",
+        "&& dpkg --compare-versions \"$(dpkg-query -W -f='${Version}' libc6)\""
+        " ge 2.41-12+deb13u6",
+    ):
+        assert part in command, part

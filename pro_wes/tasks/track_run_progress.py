@@ -23,6 +23,7 @@ from pro_wes.ga4gh.wes.models import (
     Log,
     RunStatus,
     State,
+    TaskLog,
 )
 from pro_wes.ga4gh.wes.versions import (
     OLDEST,
@@ -298,8 +299,32 @@ def _stored_state_is_finished(db_client: DbDocumentConnector) -> bool:
 RUN_LOG_FIELDS: dict[str, TypeAdapter[Any]] = {
     "outputs": TypeAdapter(dict[str, Any] | None),
     "run_log": TypeAdapter(Log | None),
-    "task_logs": TypeAdapter(list[Log] | None),
+    "task_logs": TypeAdapter(list[TaskLog | Log] | None),
 }
+
+# Fields of `TaskLog` that task logs keep where they are strings, also if
+# they are no `TaskLog` (e.g., without name) and so validated as `Log`
+TASK_LOG_STRING_FIELDS = ("id", "tes_uri")
+
+
+def _keep_task_fields(raw: Any, dumped: Any) -> Any:
+    """Add the string fields of `TaskLog` to task logs stored as `Log`.
+
+    Args:
+        raw: Task logs as the remote WES sent them, valid (a list of
+            objects, or `None`).
+        dumped: Task logs as validated and dumped (cf. `RUN_LOG_FIELDS`).
+
+    Returns:
+        The dumped task logs, each with the identifier and TES URI that the
+        remote WES sent, if they are strings.
+    """
+    for raw_log, log in zip(raw or [], dumped or [], strict=True):
+        for name in TASK_LOG_STRING_FIELDS:
+            value = raw_log.get(name)
+            if isinstance(value, str) and log.get(name) is None:
+                log[name] = value
+    return dumped
 
 
 def _update_run_log(
@@ -315,7 +340,11 @@ def _update_run_log(
     remote run log are stored, each if it is valid: its state is tracked via
     status requests, its run identifier is that of the remote WES (the run
     keeps its own), and its run request is left out (cwl-WES sends one that
-    doesn't conform to the model). Run logs are informational: if the remote
+    doesn't conform to the model). Task logs keep the identifier and TES URI
+    of `TaskLog` (WES 1.1.0) where the remote WES sends them as strings, also
+    in logs that are no `TaskLog` (e.g., without name); a
+    `task_logs_url` is not kept, as proWES serves the tasks of every run
+    under its own URL. Run logs are informational: if the remote
     WES is unavailable or a field is invalid, a warning is logged, and the
     state of the run is left as it is.
 
@@ -347,6 +376,8 @@ def _update_run_log(
             continue
         try:
             fields[key] = adapter.dump_python(adapter.validate_python(response[key]))
+            if key == "task_logs":
+                fields[key] = _keep_task_fields(response[key], fields[key])
         except ValidationError as exc:
             logger.warning(
                 "[%s] Invalid field '%s' of the run log of remote run '%s' not"
