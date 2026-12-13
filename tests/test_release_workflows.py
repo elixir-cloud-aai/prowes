@@ -1105,7 +1105,7 @@ def test_release_image_checkout() -> None:
         "ref": "${{ needs.prepare.outputs.sha }}",
         "fetch-depth": 0,
     }
-    assert list(steps)[0] == checkout["name"]
+    assert next(iter(steps)) == checkout["name"]
 
 
 @pytest.mark.parametrize("latest", ["true", "false"])
