@@ -4,8 +4,9 @@
 # cluster by `setup.sh` and reached by proWES as `compose.yaml` of this
 # directory describes (on top of the smoke test's override): runs of
 # Snakemake and WDL workflows that complete, fail and are canceled while
-# they run, with their states, run logs and the run list as clients see
-# them, and the states, tasks and outputs that Conquest reports for them.
+# they run, with their states, run logs, run list and tasks (read at
+# Conquest through proWES) as clients see them, and the states, tasks and
+# outputs that Conquest reports for them.
 # Requests carry an access token of the smoke test's fake identity
 # provider. It also reports the WES versions of Conquest's service info (to
 # the job summary in CI). The functions it shares with the other
@@ -143,6 +144,14 @@ for workflow_type in "${workflow_types[@]}"; do
     echo "${tasks}"
     exit 1
   fi
+  # proWES reads the tasks at Conquest (WES 1.1.0): the list, and the task
+  # that writes the greeting by its identifier
+  check GET "/runs/${done_id}/tasks?page_size=100" 200 "
+    any(.task_logs[]; (.name | startswith(\"${greeting_task}\")) and .exit_code == 0)"
+  task_id="$(jq -r --arg task "${greeting_task}" \
+    'first(.task_logs[] | select(.name | startswith($task))) | .id | @uri' "${body}")"
+  check GET "/runs/${done_id}/tasks/${task_id}" 200 "
+    (.name | startswith(\"${greeting_task}\")) and .exit_code == 0"
   # Conquest lists the outputs of WDL runs (not of Snakemake runs) in the run
   # log, as objects of its S3 server: the greeting holds the message
   if [ "${output_key}" != - ]; then

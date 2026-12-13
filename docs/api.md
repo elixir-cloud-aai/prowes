@@ -22,8 +22,8 @@ fills in OpenAPI defaults, e.g., `style` of parameters):
 | `security` (bearer tokens, scheme `bearerAuth`), `security: []` of `GET /service-info` | WES recommends bearer tokens, but declares no security scheme; all operations but the service info require access tokens (see [Access control](access-control.md#authentication)) |
 | Schemas `Service` and `ServiceType` | The schemas of the GA4GH service info 1.0.0, which WES references on GitHub |
 | Schema `ProblemDetails`, used by all error responses instead of `ErrorResponse` (`msg`, `status_code`) | Errors are problem details (see [Errors](#errors)); `ErrorResponse` stays in the specification, unused |
-| `400` of the endpoints of a run (`/runs/{run_id}...`); `413`, `415` and `503` of `POST /runs`; `409` of `POST /runs/{run_id}/cancel`; `501` of `GET /runs/{run_id}/tasks` and `GET /runs/{run_id}/tasks/{task_id}` | proWES extensions: statuses that proWES answers with (`400` for unknown or invalid parameters, which all operations reject), but WES doesn't declare (clients generated from the published WES specification don't know them) |
-| Descriptions of `401`, `403` and `500` of `POST /runs/{run_id}/cancel` (and of its `400`) | They may also be the answer of the WES instance to the cancellation (see [Run states](#run-states)) |
+| `400` of the endpoints of a run (`/runs/{run_id}...`); `413`, `415` and `503` of `POST /runs`; `409` of `POST /runs/{run_id}/cancel` | proWES extensions: statuses that proWES answers with (`400` for unknown or invalid parameters, which all operations reject), but WES doesn't declare (clients generated from the published WES specification don't know them) |
+| Descriptions of `401`, `403` and `500` of `POST /runs/{run_id}/cancel`, of `500` of `GET /runs/{run_id}/tasks` and `GET /runs/{run_id}/tasks/{task_id}` (and of their `400`) | They may also be the answer of the WES instance to the cancellation (see [Run states](#run-states)) or to the request for tasks (see [Tasks](#tasks)) |
 
 Statuses that any request can get, whatever its operation, are not declared
 per operation: `404` for unknown paths, `405 Method Not Allowed`, and `413
@@ -44,8 +44,8 @@ those declared.
 | `GET /runs/{run_id}` | The run log of a run |
 | `GET /runs/{run_id}/status` | The state of a run |
 | `POST /runs/{run_id}/cancel` | Cancel a run, if it is cancelable (see [Run states](#run-states)) |
-| `GET /runs/{run_id}/tasks` | The tasks of a run (WES 1.1.0): not served yet, `501 Not Implemented` ([#124](https://github.com/elixir-cloud-aai/prowes/issues/124)) |
-| `GET /runs/{run_id}/tasks/{task_id}` | A task of a run (WES 1.1.0): not served yet, `501 Not Implemented` ([#124](https://github.com/elixir-cloud-aai/prowes/issues/124)) |
+| `GET /runs/{run_id}/tasks` | The tasks of a run (WES 1.1.0), with `page_size` and `page_token`, read at its WES instance or from the stored task logs (see [Tasks](#tasks)); `page_size` has the bounds of `GET /runs` |
+| `GET /runs/{run_id}/tasks/{task_id}` | A task of a run (WES 1.1.0), read at its WES instance or from the stored task logs (see [Tasks](#tasks)); `404` for unknown tasks |
 
 ### WES 1.1.0
 
@@ -54,7 +54,7 @@ What proWES does with the additions of WES 1.1.0 so far:
 | Addition | proWES |
 | --- | --- |
 | `workflow_engine` and `workflow_engine_version` of `POST /runs` | Stored, returned in the run log (`request`) and forwarded to WES instances of WES 1.1, the only ones that can run them (see [WES versions](wes-versions.md#routing)); empty fields choose no engine and are left out. `workflow_engine_version` requires `workflow_engine`, as specified; both must be form fields, not files |
-| Task endpoints, `task_logs_url` of run logs | Not served yet (see above); run logs have `task_logs` (deprecated in WES 1.1.0), as `Log` objects: the `id` and `tes_uri` of `TaskLog` are not kept yet |
+| Task endpoints, `task_logs_url` of run logs | Served (see [Tasks](#tasks)); run logs keep `task_logs` (deprecated in WES 1.1.0), as the WES instance sent them: `TaskLog` objects (with `id` and `tes_uri`) or `Log` objects; `task_logs_url` is the URL of the tasks at proWES, for every run where `server.public_url` is set |
 | `system_logs` of logs | Stored from the run logs of the WES instance and returned in `run_log` and `task_logs` |
 | State `PREEMPTED` | Tracked as a final state and returned as is (see [Run states](#run-states)) |
 | `RunSummary` in `GET /runs` | Runs are listed as `RunSummary` (identifier, state, start and end time, tags), which WES 2.0.0 will require, as the description of `RunListResponse` in WES 1.1.0 announces (see [Run lists](#run-lists)) |
@@ -183,6 +183,86 @@ the description of `page_size` of WES: the maximum is configured, so it
 isn't declared there. Tags of stored runs larger than the limit (e.g.,
 stored before it) are listed as `{}`, with a warning logged for each run
 listed; run logs keep them.
+
+### Tasks
+
+`GET /runs/{run_id}/tasks` and `GET /runs/{run_id}/tasks/{task_id}` (WES
+1.1.0) serve the tasks of a run, with the access checks of `GET
+/runs/{run_id}`: unknown runs get `404`, runs of other users `403` (see
+[Run ownership](access-control.md#run-ownership)).
+
+For runs at a WES instance of WES 1.1 (see [WES versions](wes-versions.md)),
+proWES asks the WES instance, for the run there, with the credentials of
+the WES instance, never the client's (see [Credentials of WES
+instances](access-control.md#credentials-of-wes-instances)), and returns
+the tasks as the WES instance sent them. Task lists ask for the page size
+of the request, with the bounds of `GET /runs` (`custom.list_runs`, see
+[Run lists](#run-lists)), and pass the page tokens of the WES instance on
+with the prefix `remote:` (e.g., `"remote:p2"`), which proWES strips before
+it sends them back to the WES instance; page tokens without a prefix are sent
+as they are. So a page token of the WES instance never looks like one of the
+stored task logs (see below), even if it starts with `stored:`. A page
+with more tasks than asked for, or a task of another identifier than asked
+for, is an invalid response (`500`, "The remote WES service sent an invalid
+response."). Task identifiers `.` and `..` are never sent to the WES
+instance (they would address other resources there): they are looked up in
+the stored task logs; so are the tasks of runs whose identifier at the WES
+instance is `.` or `..`. Tasks whose identifier contains `/` are listed, but
+`GET /runs/{run_id}/tasks/{task_id}` can't address them (`404`): `%2F` is
+decoded before routing, as for all path parameters.
+
+The stored task logs answer instead (`task_logs` of the run log, which the
+worker stores from the run log of the WES instance, see [Run
+tracking](operations.md#run-tracking)):
+
+- for runs at WES instances of WES 1.0, which have no task endpoints, or
+  of a version that proWES doesn't know (e.g., runs stored by earlier
+  versions);
+- for runs without a run at a WES instance (e.g., runs that failed before
+  they were forwarded): they have no tasks;
+- for runs at a WES instance that the backend list no longer yields (e.g.,
+  removed from `custom.wes.backends`): proWES has no credentials for it,
+  so it isn't asked;
+- when the WES instance answers `404`, `405` or `501`: it doesn't serve the
+  task endpoints, or doesn't know the run (e.g., any longer) or the task.
+
+Stored task logs keep the identifiers (and TES URIs) of the WES instance if
+they are strings, also those of task logs without name. If no stored task log has one (`Log`, e.g., of WES 1.0),
+their positions in `task_logs` are their identifiers, from `"0"`; otherwise
+those without get their position with the prefix `pos-` (e.g., `"pos-3"`,
+with a suffix such as `"pos-3-1"` if another task has that identifier
+already), so that generated identifiers never collide with stored ones
+(identifiers that the WES instance sent twice are kept as they are). Task
+logs without
+name get their identifier as name. They are
+paged with page tokens of proWES: `stored:` and the position of the first
+task of the next page (e.g., `"stored:5"`). The prefix tells them apart from
+page tokens of WES instances (`remote:`, see above): proWES never sends them
+to the WES instance, and reads the page from the stored task logs. A page
+token of the WES instance that reaches the stored task logs (e.g., the WES instance served
+the first pages, but now answers `404`) gets `400 Bad Request` saying that
+paging restarted: request the first page again, without `page_token`.
+Malformed page tokens get `400 Bad Request` too. Runs get their
+task logs once the worker has read the run log of the WES instance, when it
+starts tracking the run and once the run has finished; a run that is still
+running may list no tasks or not all of them yet.
+
+Other answers of the WES instance: `400` is passed on. `401` and `403`
+become `500` ("The remote WES service refused the credentials of
+proWES."): the requests carry only proWES's credentials, so they say
+nothing about the client's, unlike for cancellations, which the client
+asks for (see [Run states](#run-states)). Other errors become `500` ("The
+remote WES service answered with an error."), and so do invalid responses
+and WES instances that can't be reached.
+
+Run logs (`GET /runs/{run_id}`) have `task_logs_url`, as proWES serves the
+tasks of every run (at the WES instance, or from the stored task logs, also
+for runs at WES 1.0): the URL of `GET /runs/{run_id}/tasks` at proWES,
+built from `server.public_url` (see [WES
+instances](configuration.md#wes-instances)), never the URL of the WES
+instance, which clients can't use without its credentials. Without
+`server.public_url`, run logs have no `task_logs_url`, as proWES doesn't
+build URLs from requests, whose `Host` header clients control.
 
 ### Run states
 

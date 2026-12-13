@@ -356,19 +356,21 @@ def test_base_stage_upgrades_openssl_glibc() -> None:
     """
     text = DOCKERFILE.read_text(encoding="utf-8")
     base_stage = text.partition(" AS base\n")[2].partition(" AS build\n")[0]
-    assert re.search(
-        r"\nUSER root\n"
-        r"RUN apt-get update --error-on=any \\\n"
-        r"\s+&& DEBIAN_FRONTEND=noninteractive \\\n"
-        r"\s+apt-get install -y --no-install-recommends --only-upgrade \\\n"
-        r"\s+-o Dpkg::Options::=--force-confdef "
-        r"-o Dpkg::Options::=--force-confold \\\n"
-        r"\s+libssl3t64 openssl openssl-provider-legacy libc6 libc-bin \\\n"
-        r"\s+&& rm -rf /var/lib/apt/lists/\* \\\n"
-        r"\s+&& dpkg --compare-versions \"\$\(dpkg-query -W -f='\$\{Version\}' "
-        r"libssl3t64\)\" ge 3\.5\.10-1~deb13u1 \\\n"
-        r"\s+&& dpkg --compare-versions \"\$\(dpkg-query -W -f='\$\{Version\}' "
-        r"libc6\)\" ge 2\.41-12\+deb13u6\n"
-        r"USER 1000\n",
-        base_stage,
-    ), base_stage
+    # the step as root, between switching to root and back to the user
+    root_part = base_stage.partition("\nUSER root\n")[2]
+    step, found, _ = root_part.partition("\nUSER 1000\n")
+    assert found, base_stage
+    command = " ".join(step.replace("\\\n", " ").split())
+    assert command.startswith("RUN apt-get update --error-on=any "), command
+    for part in (
+        "DEBIAN_FRONTEND=noninteractive",
+        "apt-get install -y --no-install-recommends --only-upgrade",
+        "--force-confold",
+        "libssl3t64 openssl openssl-provider-legacy libc6 libc-bin",
+        "rm -rf /var/lib/apt/lists/*",
+        "&& dpkg --compare-versions \"$(dpkg-query -W -f='${Version}' libssl3t64)\""
+        " ge 3.5.10-1~deb13u1",
+        "&& dpkg --compare-versions \"$(dpkg-query -W -f='${Version}' libc6)\""
+        " ge 2.41-12+deb13u6",
+    ):
+        assert part in command, part

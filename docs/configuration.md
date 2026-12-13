@@ -26,8 +26,8 @@ The settings that deployments usually change:
 | `server.max_content_length` | `10485760` (10 MiB) | Maximum size of request bodies, see [Request size limit](#request-size-limit) |
 | `exceptions` | `pro_wes.exceptions.exceptions`, `application/json` | Problem details of errors (`title`, `status`, `detail`) and their media type (see [Errors](api.md#errors)) |
 | `custom.post_runs` | | Storage path of runs (`storage_path`), characters and length of run identifiers (`id_charset`, `id_length`; the characters are taken as is), timeout of forwarding runs and reading run logs (`timeout_post`, 30 seconds for each request as a whole; required, a positive number), polling of the remote WES (`polling_wait`, `polling_attempts`), limits of workflow attachments (`max_attachments`, `max_attachment_size`) and of the size of tags (`max_tags_size`, 16 KiB), and credentials in URLs (`url_credentials`), see [Run requests](#run-requests) |
-| `custom.list_runs.default_page_size`, `custom.list_runs.max_page_size` | `5`, `100` | Runs per page of `GET /runs` without `page_size`, and at most, see [Run lists](#run-lists) |
-| `custom.defaults.timeout` | `2` | Timeout of other requests to the remote WES (status, cancel), in seconds, for each request as a whole; required, a positive number |
+| `custom.list_runs.default_page_size`, `custom.list_runs.max_page_size` | `5`, `100` | Runs per page of `GET /runs`, and tasks per page of `GET /runs/{run_id}/tasks`, without `page_size`, and at most, see [Run lists](#run-lists) |
+| `custom.defaults.timeout` | `2` | Timeout of other requests to the remote WES (status, cancel, tasks), in seconds, for each request as a whole; required, a positive number |
 | `custom.wes.max_response_size` | `16777216` (16 MiB) | Maximum size of each response of a WES instance, in bytes; larger responses fail the request, see [WES instances](#wes-instances) |
 | `custom.wes.version_cache_ttl` | `3600` | Seconds that the WES version of a WES instance, as read from its service info, is cached, see [WES versions](#wes-versions) |
 | `custom.wes.retry.attempts` | `3` | Tries of each request to a WES instance (1 to 100; `1`: no retries), see [Retries](#retries) |
@@ -136,6 +136,8 @@ doesn't start without it), as a registry may list proWES itself. All URLs
 of the host and port of the public URL below its path count as proWES: for
 WES instances on the same host and port, set the path prefix of proWES in
 `server.public_url` (e.g., `https://example.org/prowes`).
+With `server.public_url`, run logs also get the URL of their tasks at
+proWES (`task_logs_url`, see [Tasks](api.md#tasks)).
 
 Requests to WES instances go through FOCA's guarded HTTP client:
 
@@ -428,6 +430,10 @@ take up to about three times their stored size in a list.
 
 Setting only `max_page_size` below 5 needs `default_page_size` too (at most
 `max_page_size`), or the app doesn't start.
+
+The same bounds apply to the pages of tasks (`GET /runs/{run_id}/tasks`,
+see [Tasks](api.md#tasks)), whose page size proWES also asks the WES
+instance for.
 
 ### Rate limits
 
