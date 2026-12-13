@@ -81,6 +81,28 @@ def test_is_latest(version: str, tags: list[str], latest: bool) -> None:
 
 
 @pytest.mark.parametrize(
+    ("version", "tags", "decision"),
+    [
+        ("0.20.0", ["v0.20.0", "v0.19.0"], (True, "")),
+        ("0.20.0rc1", ["v0.20.0rc1"], (False, "0.20.0rc1 is a pre-release")),
+        ("0.20.0", ["v0.19.0"], (False, "v0.20.0 is not on main")),
+        ("0.19.1", ["v0.19.1", "v0.20.0"], (False, "0.20.0 is a higher release")),
+    ],
+)
+def test_latest_decision(
+    version: str, tags: list[str], decision: tuple[bool, str]
+) -> None:
+    """The `latest` decision comes with the reason when it's no.
+
+    Args:
+        version: The version of the release.
+        tags: The version tags on `main`.
+        decision: The expected decision and reason.
+    """
+    assert release_version.latest_decision(version, tags) == decision
+
+
+@pytest.mark.parametrize(
     ("tags", "highest"),
     [
         pytest.param([], None, id="none"),

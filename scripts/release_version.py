@@ -1,7 +1,7 @@
 """Parse and order release versions, for the release and scan workflows.
 
-One parser for every workflow that reads release versions, so that they
-agree on what a release is (as proTES' `scripts/release_version.py`):
+One parser for every workflow that reads release versions (and for
+`scripts/chart_readme.py`), so that they agree on what a release is:
 
 - `chart-version <version>` (job `prepare` of `release.yml`): checks that
   the version is a release version in its PEP 440 form (`X.Y.Z`, or
@@ -108,8 +108,8 @@ def releases(tags: Iterable[str]) -> list[Release]:
     return found
 
 
-def is_latest(version: str, tags: Iterable[str]) -> bool:
-    """Return whether a release becomes `latest`.
+def latest_decision(version: str, tags: Iterable[str]) -> tuple[bool, str]:
+    """Decide whether a release becomes `latest`, and why not.
 
     Args:
         version: The version of the release.
@@ -117,18 +117,37 @@ def is_latest(version: str, tags: Iterable[str]) -> bool:
 
     Returns:
         Whether the release is final, its tag is among `tags` and it is the
-        highest final release among them.
+        highest final release among them; if not, the reason (else empty).
 
     Raises:
         ValueError: If `version` is not a release version.
     """
     release = parse(version)
+    if not release.final:
+        return False, f"{release.version} is a pre-release"
     finals = [other for other in releases(tags) if other.final]
-    return (
-        release.final
-        and release in finals
-        and release.order == max(other.order for other in finals)
-    )
+    if release not in finals:
+        return False, f"v{release.version} is not on main"
+    top = max(finals, key=lambda other: other.order)
+    if top.order != release.order:
+        return False, f"{top.version} is a higher release"
+    return True, ""
+
+
+def is_latest(version: str, tags: Iterable[str]) -> bool:
+    """Return whether a release becomes `latest` (see `latest_decision`).
+
+    Args:
+        version: The version of the release.
+        tags: The version tags on `main`.
+
+    Returns:
+        Whether the release becomes `latest`.
+
+    Raises:
+        ValueError: If `version` is not a release version.
+    """
+    return latest_decision(version, tags)[0]
 
 
 def highest(tags: Iterable[str]) -> str | None:
@@ -175,20 +194,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(f"Highest release: {version}", file=sys.stderr)
                 print(f"version={version}")
             return 0
-        latest = is_latest(args.version, tags)
+        latest, reason = latest_decision(args.version, tags)
     except ValueError as error:
         print(f"::error::{error}", file=sys.stderr)
         return 1
     if not latest:
-        release = parse(args.version)
-        finals = [other for other in releases(tags) if other.final]
-        if not release.final:
-            reason = f"{release.version} is a pre-release"
-        elif release not in finals:
-            reason = f"v{release.version} is not on main"
-        else:
-            top = max(finals, key=lambda other: other.order)
-            reason = f"{top.version} is a higher release"
         print(f"::notice::{reason}: latest stays where it is", file=sys.stderr)
     print(f"latest={str(latest).lower()}")
     return 0
