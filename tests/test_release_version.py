@@ -1,6 +1,7 @@
 """Tests of the release version script (`scripts/release_version.py`)."""
 
 import importlib.util
+import io
 from pathlib import Path
 import subprocess
 import sys
@@ -153,23 +154,34 @@ def _main(args: list[str], stdin: str = "") -> subprocess.CompletedProcess[str]:
     ],
 )
 def test_main(
-    args: list[str], stdin: str, status: int, stdout: str, stderr: str
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    args: list[str],
+    stdin: str,
+    status: int,
+    stdout: str,
+    stderr: str,
 ) -> None:
     """The commands print `GITHUB_OUTPUT` lines, annotations on stderr.
 
     Args:
+        monkeypatch: Replaces standard input.
+        capsys: Captures standard output and error.
         args: The arguments.
         stdin: The tags on standard input.
         status: The expected exit status.
         stdout: The expected standard output.
         stderr: Text expected on standard error.
     """
-    result = _main(args, stdin)
-    assert result.returncode == status, result.stderr
-    assert result.stdout == stdout
-    assert stderr in result.stderr
+    monkeypatch.setattr(sys, "stdin", io.StringIO(stdin))
+    assert release_version.main(args) == status
+    captured = capsys.readouterr()
+    assert captured.out == stdout
+    assert stderr in captured.err
 
 
-def test_main_usage() -> None:
-    """Unknown commands are usage errors."""
+def test_script_runs() -> None:
+    """The script runs as the workflows run it; unknown commands fail."""
+    result = _main(["latest", "1.0.0"], "v1.0.0\n")
+    assert (result.returncode, result.stdout) == (0, "latest=true\n")
     assert _main(["other"]).returncode == 2
