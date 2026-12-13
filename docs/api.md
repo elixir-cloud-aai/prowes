@@ -200,7 +200,9 @@ of the request, with the bounds of `GET /runs` (`custom.list_runs`, see
 [Run lists](#run-lists)), and pass the page tokens of the WES instance on,
 as they are, in both directions. A page with more tasks than asked for is
 an invalid response (`500`, "The remote WES service sent an invalid
-response.").
+response."). Task identifiers `.` and `..` are never sent to the WES
+instance (they would address other resources there): they are looked up in
+the stored task logs.
 
 The stored task logs answer instead (`task_logs` of the run log, which the
 worker stores from the run log of the WES instance, see [Run
