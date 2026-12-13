@@ -203,15 +203,15 @@ check GET "/runs/${id}" 200 \
   "(.task_logs_url | endswith(\"/ga4gh/wes/v1/runs/${id}/tasks\")) and (.task_logs | length) == 3"
 # A run that chooses the engine goes to the fake WES of WES 1.1.0, which
 # serves the tasks: proWES reads them there, with page tokens of the fake
-# WES passed on, and its run log has the URL of the tasks at proWES
+# WES passed on (prefixed `remote:`), and its run log has the URL of the tasks at proWES
 check POST /runs 200 '.run_id | length > 0' "${tasks_request[@]}"
 eleven="$(jq -r .run_id "${body}")"
 await "/runs/${eleven}" '.state == "COMPLETE" and .run_log.stdout == "fake complete"'
 check GET "/runs/${eleven}" 200 \
   "(.task_logs_url | endswith(\"/ga4gh/wes/v1/runs/${eleven}/tasks\")) and .task_logs[0].id == \"task-1\""
 check GET "/runs/${eleven}/tasks?page_size=2" 200 \
-  '[.task_logs[].id] == ["task-1", "task-2"] and .next_page_token == "p2"'
-check GET "/runs/${eleven}/tasks?page_size=2&page_token=p2" 200 \
+  '[.task_logs[].id] == ["task-1", "task-2"] and .next_page_token == "remote:p2"'
+check GET "/runs/${eleven}/tasks?page_size=2&page_token=remote:p2" 200 \
   '[.task_logs[].id] == ["task-3"] and .next_page_token == ""'
 check GET "/runs/${eleven}/tasks/task-2" 200 '.id == "task-2" and .name == "align"'
 check GET "/runs/${eleven}/tasks/task-9" 404 '.status == 404'

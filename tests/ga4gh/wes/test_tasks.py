@@ -214,16 +214,58 @@ def test_list_tasks_remote(
     mongodb: MongoClient[dict[str, Any]],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Tasks of runs at WES 1.1 are listed there; page tokens are passed on."""
+    """Tasks of runs at WES 1.1 are listed there; page tokens are passed on.
+
+    Page tokens of the WES instance get the prefix `remote:`, which proWES
+    strips before sending them back to it.
+    """
     _insert(mongodb)
     page = {"task_logs": TASK_LOGS, "next_page_token": "remote token"}
     requests = _answer(monkeypatch, 200, page)
-    response = _tasks(foca_client, "page_size=2&page_token=a%26b")
+    response = _tasks(foca_client, "page_size=2&page_token=remote:a%26b")
     assert response.status_code == 200
-    assert response.json() == page
+    assert response.json() == {**page, "next_page_token": "remote:remote token"}
     assert requests == [
         ("GET", f"/runs/{REMOTE_SEGMENT}/tasks?page_size=2&page_token=a%26b")
     ]
+
+
+def test_list_tasks_remote_unprefixed_token(
+    foca_client: Client,
+    mongodb: MongoClient[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Page tokens without prefix are the WES instance's, sent as they are."""
+    _insert(mongodb)
+    requests = _answer(monkeypatch, 200, {"task_logs": TASK_LOGS[:1]})
+    assert _tasks(foca_client, "page_token=p2").status_code == 200
+    assert requests == [
+        ("GET", f"/runs/{REMOTE_SEGMENT}/tasks?page_size=5&page_token=p2")
+    ]
+
+
+def test_list_tasks_remote_token_like_stored(
+    foca_client: Client,
+    mongodb: MongoClient[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Page tokens of the WES instance like those of proWES go back to it.
+
+    A WES instance's `stored:5` is returned as `remote:stored:5`, and sent
+    back as `stored:5`, never read as a page of the stored task logs.
+    """
+    _insert(mongodb)
+    requests = _answer(
+        monkeypatch, 200, {"task_logs": TASK_LOGS[:1], "next_page_token": "stored:5"}
+    )
+    first = _tasks(foca_client).json()
+    assert first["next_page_token"] == "remote:stored:5"  # noqa: S105
+    second = _tasks(foca_client, "page_token=remote:stored:5").json()
+    assert second["task_logs"] == TASK_LOGS[:1]
+    assert requests[1] == (
+        "GET",
+        f"/runs/{REMOTE_SEGMENT}/tasks?page_size=5&page_token=stored%3A5",
+    )
 
 
 def test_list_tasks_remote_defaults(
@@ -486,7 +528,7 @@ def test_list_tasks_stored_token_not_sent(
 
 
 @pytest.mark.parametrize("wes_version", ["1.0", "1.1"])
-@pytest.mark.parametrize("page_token", ["2", "remote%20token"])
+@pytest.mark.parametrize("page_token", ["2", "remote%20token", "remote:p2"])
 def test_list_tasks_stored_remote_token(
     foca_client: Client,
     mongodb: MongoClient[dict[str, Any]],

@@ -197,8 +197,11 @@ the WES instance, never the client's (see [Credentials of WES
 instances](access-control.md#credentials-of-wes-instances)), and returns
 the tasks as the WES instance sent them. Task lists ask for the page size
 of the request, with the bounds of `GET /runs` (`custom.list_runs`, see
-[Run lists](#run-lists)), and pass the page tokens of the WES instance on,
-as they are, in both directions. A page with more tasks than asked for is
+[Run lists](#run-lists)), and pass the page tokens of the WES instance on
+with the prefix `remote:` (e.g., `"remote:p2"`), which proWES strips before
+it sends them back to the WES instance; page tokens without a prefix are sent
+as they are. So a page token of the WES instance never looks like one of the
+stored task logs (see below), even if it starts with `stored:`. A page with more tasks than asked for is
 an invalid response (`500`, "The remote WES service sent an invalid
 response."). Task identifiers `.` and `..` are never sent to the WES
 instance (they would address other resources there): they are looked up in
@@ -224,13 +227,15 @@ they are strings. If no stored task log has one (`Log`, e.g., of WES 1.0),
 their positions in `task_logs` are their identifiers, from `"0"`; otherwise
 those without get their position with the prefix `pos-` (e.g., `"pos-3"`,
 with a suffix such as `"pos-3-1"` if another task has that identifier
-already), so that no two tasks have the same identifier. Task logs without
+already), so that generated identifiers never collide with stored ones
+(identifiers that the WES instance sent twice are kept as they are). Task
+logs without
 name get their identifier as name. They are
 paged with page tokens of proWES: `stored:` and the position of the first
 task of the next page (e.g., `"stored:5"`). The prefix tells them apart from
-page tokens of WES instances: proWES never sends them to the WES instance,
-and reads the page from the stored task logs. A page token of the WES
-instance that reaches the stored task logs (e.g., the WES instance served
+page tokens of WES instances (`remote:`, see above): proWES never sends them
+to the WES instance, and reads the page from the stored task logs. A page
+token of the WES instance that reaches the stored task logs (e.g., the WES instance served
 the first pages, but now answers `404`) gets `400 Bad Request` saying that
 paging restarted: request the first page again, without `page_token`.
 Malformed page tokens get `400 Bad Request` too. Runs get their

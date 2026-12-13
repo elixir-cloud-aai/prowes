@@ -355,6 +355,11 @@ STORED_PAGE_TOKEN_PREFIX = "stored:"  # noqa: S105 (a page token, no secret)
 """Prefix of the page tokens of stored task logs, so that they never collide
 with page tokens of WES instances (never sent to them)."""
 
+REMOTE_PAGE_TOKEN_PREFIX = "remote:"  # noqa: S105 (a page token, no secret)
+"""Prefix of the page tokens of WES instances as proWES returns them (and
+strips before sending them back), so that they never look like those of the
+stored task logs; tokens without either prefix are sent as they are."""
+
 # Largest position of a task that page tokens of stored task logs hold
 # (digits), far below the limit of `int()`
 MAX_TASK_PAGE_TOKEN_DIGITS = 9
@@ -1111,9 +1116,11 @@ class WorkflowRuns:
 
         Controller for `GET /runs/{run_id}/tasks`. Runs of WES instances of
         WES 1.1 are asked there, with the credentials of the WES instance
-        (cf. `_remote_tasks()`), and its page tokens are passed on as they
-        are. Runs of WES instances of WES 1.0, or that the WES instance
-        doesn't serve tasks for, are answered from the stored task logs
+        (cf. `_remote_tasks()`), and its page tokens are passed on with the
+        prefix `REMOTE_PAGE_TOKEN_PREFIX`, which is stripped before they are
+        sent back (tokens without prefix are sent as they are). Runs of WES
+        instances of WES 1.0, or that the WES instance doesn't serve tasks
+        for, are answered from the stored task logs
         (cf. `_stored_tasks()`), with page tokens of proWES (the position of
         the first task of the next page, prefixed with
         `STORED_PAGE_TOKEN_PREFIX`), which are never sent to the WES
@@ -1155,12 +1162,13 @@ class WorkflowRuns:
         # page tokens of the stored task logs are never sent
         if remote is not None and not page_token.startswith(STORED_PAGE_TOKEN_PREFIX):
             wes_client, remote_run_id = remote
+            remote_token = page_token.removeprefix(REMOTE_PAGE_TOKEN_PREFIX)
             response = self._ask_remote(
                 run_id,
                 lambda: wes_client.list_tasks(
                     run_id=remote_run_id,
                     page_size=page_size,
-                    page_token=page_token,
+                    page_token=remote_token,
                     timeout=self.config.defaults.timeout,
                 ),
             )
@@ -1179,7 +1187,11 @@ class WorkflowRuns:
                     "task_logs": [
                         _as_sent(task_log) for task_log in response.task_logs
                     ],
-                    "next_page_token": response.next_page_token,
+                    "next_page_token": (
+                        f"{REMOTE_PAGE_TOKEN_PREFIX}{response.next_page_token}"
+                        if response.next_page_token
+                        else ""
+                    ),
                 }
         tasks = self._stored_tasks(run_id=run_id, document=document)
         start = _task_page_start(page_token)
@@ -1386,8 +1398,9 @@ class WorkflowRuns:
         objects of WES 1.0), their positions are their identifiers (from
         `0`); otherwise those without get their position with the prefix
         `pos-` (and suffixes `-1`, `-2` and so on if a task has that
-        identifier already), so that no identifier is given twice. Task
-        logs without name get their identifier as name.
+        identifier already), so that generated identifiers never collide with
+        stored ones (stored ones sent twice are kept as they are). Task logs
+        without name get their identifier as name.
 
         Args:
             run_id: Workflow run identifier, for logs.
