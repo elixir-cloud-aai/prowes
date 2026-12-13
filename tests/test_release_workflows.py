@@ -982,11 +982,15 @@ def test_image_tag_lookups() -> None:
     ("output", "status", "printed", "passes"),
     [
         pytest.param(f'{{"digest": "{DIGEST}"}}', 0, DIGEST, True, id="exists"),
-        pytest.param("ERROR: x: not found", 1, "", True, id="not-found"),
+        pytest.param(
+            "ERROR: docker.io/x/prowes:1.2.3: not found", 1, "", True, id="not-found"
+        ),
         pytest.param(
             "ERROR: MANIFEST_UNKNOWN: manifest unknown", 1, "", True, id="unknown"
         ),
         pytest.param("ERROR: toomanyrequests", 1, "", False, id="error"),
+        pytest.param("x: docker: command not found", 127, "", False, id="no-docker"),
+        pytest.param("ERROR: other:1: not found", 1, "", False, id="other-ref"),
         pytest.param('{"digest": "sha256:x"}', 0, "", False, id="bad-digest"),
         pytest.param("not json", 0, "", False, id="bad-output"),
     ],
@@ -1015,6 +1019,27 @@ def test_image_digest_lookup_runs(
     result = _run(script, tmp_path, {}, stubs)
     assert (result.returncode == 0) == passes, result.stdout + result.stderr
     assert result.stdout == (f"{printed}\n" if printed else "")
+
+
+def test_image_digest_lookup_needs_docker(tmp_path: Path) -> None:
+    """Without Docker, the lookup fails instead of reporting a missing tag.
+
+    Args:
+        tmp_path: The working directory.
+    """
+    bash = shutil.which("bash")
+    assert bash
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    for tool in ("grep", "jq"):
+        found = shutil.which(tool)
+        assert found
+        (tools / tool).symlink_to(found)
+    script = f'"{bash}" scripts/image_digest.sh lookup docker.io/x/prowes:1.2.3'
+    result = _run(script, tmp_path, {"PATH": str(tools)})
+    assert result.returncode != 0
+    assert "::error::docker is not installed" in result.stderr
+    assert result.stdout == ""
 
 
 @pytest.mark.parametrize(
