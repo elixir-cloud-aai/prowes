@@ -33,6 +33,14 @@ REMOTE_RUN_ID = "REMOTE/1"
 # the remote run identifier as one path segment
 REMOTE_SEGMENT = "REMOTE%2F1"
 PUBLIC_URL = "https://prowes.example.org"
+# WES endpoint of a run at a WES instance of WES 1.1 that the backend list
+# doesn't yield (e.g., removed from the config after the run)
+UNLISTED_ENDPOINT: dict[str, Any] = {
+    "host": "https://gone.example.org",
+    "base_path": "/ga4gh/wes/v1",
+    "run_id": REMOTE_RUN_ID,
+    "wes_version": "1.1",
+}
 
 # Task logs of a WES instance of WES 1.1.0
 TASK_LOGS: list[dict[str, Any]] = [
@@ -407,6 +415,36 @@ def test_list_tasks_without_remote_run(
     _insert(mongodb, wes_endpoint=wes_endpoint)
     _never_sent(monkeypatch)
     assert _tasks(foca_client).json()["task_logs"] == STORED_TASKS
+
+
+def test_list_tasks_unlisted_backend(
+    foca_client: Client,
+    mongodb: MongoClient[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Runs at a WES instance no longer listed get the stored task logs, unsent.
+
+    proWES has no credentials for a WES instance that the backend list no
+    longer yields (e.g., removed from the config).
+    """
+    _insert(mongodb, wes_endpoint={**UNLISTED_ENDPOINT})
+    _never_sent(monkeypatch)
+    response = _tasks(foca_client)
+    assert response.status_code == 200
+    assert response.json() == {"task_logs": STORED_TASKS, "next_page_token": ""}
+
+
+def test_get_task_unlisted_backend(
+    foca_client: Client,
+    mongodb: MongoClient[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Tasks of runs at a WES instance no longer listed are the stored ones."""
+    _insert(mongodb, wes_endpoint={**UNLISTED_ENDPOINT})
+    _never_sent(monkeypatch)
+    response = foca_client.get(f"{BASE_PATH}/runs/{RUN_ID}/tasks/t1")
+    assert response.status_code == 200
+    assert response.json() == STORED_TASKS[0]
 
 
 def test_list_tasks_stored_pages(

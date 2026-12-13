@@ -48,6 +48,7 @@ from pro_wes.exceptions import (
     Unauthorized,
     WesEndpointProblem,
 )
+from pro_wes.ga4gh.wes.backends import find_backend
 from pro_wes.ga4gh.wes.client_wes import DOT_SEGMENTS, WesClient
 from pro_wes.ga4gh.wes.models import (
     STORED_CONTEXT,
@@ -1261,7 +1262,7 @@ class WorkflowRuns:
             (never the caller's), and the identifier of the run there, if
             the run has a remote run at a WES instance of WES 1.1 or later
             (as stored with the run; runs stored without a version count as
-            WES 1.0); otherwise `None`.
+            WES 1.0) that the backend list still yields; otherwise `None`.
         """
         wes_endpoint = document.get("wes_endpoint") or {}
         host = wes_endpoint.get("host")
@@ -1275,6 +1276,8 @@ class WorkflowRuns:
             or not isinstance(remote_run_id, str)
             or not remote_run_id
             or version < TASKS_VERSION
+            # no longer listed: proWES has no credentials for it
+            or find_backend(host) is None
         ):
             return None
         return WesClient(host=host, base_path=base_path), remote_run_id

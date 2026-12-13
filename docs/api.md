@@ -211,6 +211,9 @@ tracking](operations.md#run-tracking)):
   versions);
 - for runs without a run at a WES instance (e.g., runs that failed before
   they were forwarded): they have no tasks;
+- for runs at a WES instance that the backend list no longer yields (e.g.,
+  removed from `custom.wes.backends`): proWES has no credentials for it,
+  so it isn't asked;
 - when the WES instance answers `404`, `405` or `501`: it doesn't serve the
   task endpoints, or doesn't know the run (e.g., any longer) or the task.
 
