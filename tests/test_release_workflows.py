@@ -992,7 +992,9 @@ def test_image_tag_lookups() -> None:
     [
         pytest.param(f'{{"digest": "{DIGEST}"}}', 0, DIGEST, True, id="exists"),
         pytest.param("ERROR: x: not found", 1, "", True, id="not-found"),
-        pytest.param("ERROR: MANIFEST_UNKNOWN: manifest unknown", 1, "", True, id="unknown"),
+        pytest.param(
+            "ERROR: MANIFEST_UNKNOWN: manifest unknown", 1, "", True, id="unknown"
+        ),
         pytest.param("ERROR: toomanyrequests", 1, "", False, id="error"),
         pytest.param('{"digest": "sha256:x"}', 0, "", False, id="bad-digest"),
         pytest.param("not json", 0, "", False, id="bad-output"),
