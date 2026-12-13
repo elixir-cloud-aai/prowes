@@ -351,7 +351,7 @@ STORED_TASK_LOGS: TypeAdapter[list[TaskLog | Log] | None] = TypeAdapter(
 )
 """Task logs as stored with runs (`run_log.task_logs`)."""
 
-STORED_PAGE_TOKEN_PREFIX = "stored:"
+STORED_PAGE_TOKEN_PREFIX = "stored:"  # noqa: S105 (a page token, no secret)
 """Prefix of the page tokens of stored task logs, so that they never collide
 with page tokens of WES instances (never sent to them)."""
 
@@ -1416,9 +1416,11 @@ class WorkflowRuns:
         given = {task_id for task_id in known if isinstance(task_id, str)}
         prefix = "pos-" if given else ""
         tasks: list[dict[str, Any]] = []
-        for position, (log, task_id) in enumerate(zip(logs, known, strict=True)):
+        for position, (log, stored_id) in enumerate(zip(logs, known, strict=True)):
             fields = log.model_dump(mode="json", exclude_none=True)
-            if not isinstance(task_id, str):
+            if isinstance(stored_id, str):
+                task_id = stored_id
+            else:
                 task_id = candidate = f"{prefix}{position}"
                 suffix = 0
                 while task_id in given:
