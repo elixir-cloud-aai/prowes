@@ -509,32 +509,83 @@ def test_chart_version_runs(
     assert output == f"chart_version={chart_version}\n"
 
 
-def test_versions_parsed_by_one_script() -> None:
-    """Release versions are parsed and ordered by `scripts/release_version.py`.
+CHART_CHECK = "bash scripts/check_chart_artifact.sh"
+"""The chart check that `release-chart` and `publish` run."""
 
-    The chart version (`prepare`), the `latest` decision (`release-image`)
-    and the highest release (`scan.yml`) use its commands, so that no
-    workflow has a version pattern of its own.
-    """
-    calls = {
-        ("release.yml", "prepare", "Derive chart version"): "chart-version",
-        (
+
+@pytest.mark.parametrize(
+    ("workflow", "job", "step", "call", "forbidden"),
+    [
+        pytest.param(
+            "release.yml",
+            "prepare",
+            "Derive chart version",
+            "python scripts/release_version.py chart-version ",
+            "BASH_REMATCH",
+            id="chart-version",
+        ),
+        pytest.param(
             "release.yml",
             "release-image",
             "Check whether this is the highest release",
-        ): "latest",
-        ("scan.yml", "scan", "Find the highest release"): "highest",
-    }
-    for (workflow, job, step), command in calls.items():
-        assert f"python scripts/release_version.py {command}" in _script(
-            workflow, job, step
-        ), (workflow, job, step)
-    for workflow in ("release.yml", "scan.yml"):
-        assert "BASH_REMATCH" not in (WORKFLOWS / workflow).read_text(), workflow
+            "python scripts/release_version.py latest ",
+            "BASH_REMATCH",
+            id="latest",
+        ),
+        pytest.param(
+            "scan.yml",
+            "scan",
+            "Find the highest release",
+            "python scripts/release_version.py highest ",
+            "BASH_REMATCH",
+            id="highest",
+        ),
+        pytest.param(
+            "release.yml",
+            "push",
+            "Check that the version isn't released yet",
+            "bash scripts/image_digest.sh lookup ",
+            "imagetools inspect",
+            id="push-lookup",
+        ),
+        pytest.param(
+            "release.yml",
+            "release-image",
+            "Check the version tag",
+            "bash scripts/image_digest.sh lookup ",
+            "imagetools inspect",
+            id="version-tag-lookup",
+        ),
+        pytest.param(
+            "release.yml",
+            "release-image",
+            "Tag image",
+            "bash scripts/image_digest.sh lookup ",
+            "imagetools inspect",
+            id="tag-lookup",
+        ),
+    ],
+)
+def test_steps_use_scripts(
+    workflow: str, job: str, step: str, call: str, forbidden: str
+) -> None:
+    """Version parsing and digest lookups run in the shared scripts.
 
+    `scripts/release_version.py` parses and orders versions, and
+    `scripts/image_digest.sh` looks up the digests of tags, so that no step
+    has a version pattern or a lookup of its own (their logic is tested
+    with the scripts and with runs of the steps).
 
-CHART_CHECK = "bash scripts/check_chart_artifact.sh"
-"""The chart check that `release-chart` and `publish` run."""
+    Args:
+        workflow: The workflow file name.
+        job: The job ID.
+        step: The step name.
+        call: The call of the script, once in the step.
+        forbidden: Text of the inline variant, not in the step.
+    """
+    script = _script(workflow, job, step)
+    assert script.count(call) == 1, script
+    assert forbidden not in script, script
 
 
 @pytest.mark.parametrize("job", CHART_CHECKS)
@@ -963,19 +1014,6 @@ def test_image_digest_check_step(job: str) -> None:
         job: The job.
     """
     assert _script("release.yml", job, "Check image digest").strip() == DIGEST_CHECK
-
-
-def test_image_tag_lookups() -> None:
-    """Every lookup of an image tag's digest uses `scripts/image_digest.sh`."""
-    lookups = {
-        ("push", "Check that the version isn't released yet"): 1,
-        ("release-image", "Check the version tag"): 1,
-        ("release-image", "Tag image"): 1,
-    }
-    for (job, step), count in lookups.items():
-        script = _script("release.yml", job, step)
-        assert script.count("bash scripts/image_digest.sh lookup ") == count, step
-        assert "imagetools inspect" not in script, step
 
 
 @pytest.mark.parametrize(
