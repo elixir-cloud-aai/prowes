@@ -231,6 +231,12 @@ repository variable (before: a secret, which the workflow no longer reads).
 [Verifying images](operations.md#verifying-images) for what the image jobs
 publish.
 
+While no FOCA image has the fix of a fixable finding in a system package,
+the stage `base` of the `Dockerfile` upgrades that package from Debian's
+signed archive instead (at the version of build time, so that rebuilds of
+the same commit may get newer ones) and checks the fixed version; the
+upgrade goes with the move to a FOCA image that has the fix.
+
 ## Smoke test
 
 The smoke test
