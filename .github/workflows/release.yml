@@ -251,16 +251,7 @@ jobs:
         run: |
           # The digest of the version tag, if it exists; errors other than
           # "not found" stop the run, so that it never passes by mistake
-          status=0
-          output="$(docker buildx imagetools inspect "${IMAGE_NAME}:${VERSION}" \
-              --format '{{ json .Manifest }}' 2>&1)" || status=$?
-          current=""
-          if [[ "${status}" == 0 ]]; then
-              current="$(jq -r .digest <<< "${output}")"
-          elif ! grep -qiE 'not found|manifest unknown' <<< "${output}"; then
-              echo "::error::Cannot check whether ${IMAGE_NAME}:${VERSION} exists: ${output}"
-              exit 1
-          fi
+          current="$(bash scripts/image_digest.sh lookup "${IMAGE_NAME}:${VERSION}")"
           if [[ -n "${current}" ]]; then
               echo "::error::${IMAGE_NAME}:${VERSION} exists already (${current}); release a new version instead"
               exit 1
@@ -313,11 +304,7 @@ jobs:
       - name: Check image digest
         env:
           DIGEST: ${{ needs.push.outputs.digest }}
-        run: |
-          if [[ ! "${DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-              echo "::error::Invalid image digest '${DIGEST}'"
-              exit 1
-          fi
+        run: bash scripts/image_digest.sh check "${DIGEST}"
       - name: Scan image
         uses: elixir-cloud-aai/.github/actions/scan-image@dcd7fa1486ed33b3d7f680d00510de71bfbfb82e # v1.3.0
         with:
@@ -358,11 +345,7 @@ jobs:
         with:
           python-version: "3.13"
       - name: Check image digest
-        run: |
-          if [[ ! "${DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-              echo "::error::Invalid image digest '${DIGEST}'"
-              exit 1
-          fi
+        run: bash scripts/image_digest.sh check "${DIGEST}"
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Log in to Docker Hub
@@ -375,16 +358,7 @@ jobs:
       # e.g., when re-running failed jobs, is fine)
       - name: Check the version tag
         run: |
-          status=0
-          output="$(docker buildx imagetools inspect "${IMAGE_NAME}:${VERSION}" \
-              --format '{{ json .Manifest }}' 2>&1)" || status=$?
-          current=""
-          if [[ "${status}" == 0 ]]; then
-              current="$(jq -r .digest <<< "${output}")"
-          elif ! grep -qiE 'not found|manifest unknown' <<< "${output}"; then
-              echo "::error::Cannot check whether ${IMAGE_NAME}:${VERSION} exists: ${output}"
-              exit 1
-          fi
+          current="$(bash scripts/image_digest.sh lookup "${IMAGE_NAME}:${VERSION}")"
           if [[ -n "${current}" && "${current}" != "${DIGEST}" ]]; then
               echo "::error::${IMAGE_NAME}:${VERSION} already points to ${current}; release a new version instead"
               exit 1
@@ -431,8 +405,7 @@ jobs:
           fi
           for tag in "${tags[@]}"; do
               docker buildx imagetools create --tag "${tag}" "${IMAGE_NAME}@${DIGEST}"
-              actual="$(docker buildx imagetools inspect "${tag}" \
-                  --format '{{ json .Manifest }}' | jq -r .digest)"
+              actual="$(bash scripts/image_digest.sh lookup "${tag}")"
               if [[ "${actual}" != "${DIGEST}" ]]; then
                   echo "::error::${tag} points to ${actual}, expected ${DIGEST}"
                   exit 1

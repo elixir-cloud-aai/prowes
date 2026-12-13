@@ -964,10 +964,70 @@ def test_python_of_image() -> None:
     assert set(versions) == {match[1]}
 
 
+DIGEST_CHECK = 'bash scripts/image_digest.sh check "${DIGEST}"'
+"""The digest check that `scan` and `release-image` run."""
+
+
+@pytest.mark.parametrize("job", ["scan", "release-image"])
+def test_image_digest_check_step(job: str) -> None:
+    """`scan` and `release-image` check the digest with one script.
+
+    Args:
+        job: The job.
+    """
+    assert _script("release.yml", job, "Check image digest").strip() == DIGEST_CHECK
+
+
+def test_image_tag_lookups() -> None:
+    """Every lookup of an image tag's digest uses `scripts/image_digest.sh`."""
+    lookups = {
+        ("push", "Check that the version isn't released yet"): 1,
+        ("release-image", "Check the version tag"): 1,
+        ("release-image", "Tag image"): 1,
+    }
+    for (job, step), count in lookups.items():
+        script = _script("release.yml", job, step)
+        assert script.count("bash scripts/image_digest.sh lookup ") == count, step
+        assert "imagetools inspect" not in script, step
+
+
 @pytest.mark.parametrize(
-    ("workflow", "job"),
-    [("release.yml", "scan"), ("release.yml", "release-image")],
+    ("output", "status", "printed", "passes"),
+    [
+        pytest.param(f'{{"digest": "{DIGEST}"}}', 0, DIGEST, True, id="exists"),
+        pytest.param("ERROR: x: not found", 1, "", True, id="not-found"),
+        pytest.param("ERROR: MANIFEST_UNKNOWN: manifest unknown", 1, "", True, id="unknown"),
+        pytest.param("ERROR: toomanyrequests", 1, "", False, id="error"),
+        pytest.param('{"digest": "sha256:x"}', 0, "", False, id="bad-digest"),
+        pytest.param("not json", 0, "", False, id="bad-output"),
+    ],
 )
+def test_image_digest_lookup_runs(
+    tmp_path: Path, output: str, status: int, printed: str, passes: bool
+) -> None:
+    """A tag's digest, nothing for a missing tag, and failures otherwise.
+
+    Args:
+        tmp_path: The working directory.
+        output: What `docker buildx imagetools inspect` prints.
+        status: Its exit status.
+        printed: The expected standard output (the digest, if any).
+        passes: Whether the lookup succeeds.
+    """
+    (tmp_path / "inspect").write_text(output)
+    stubs = {
+        "docker": (
+            '[[ "$*" == "buildx imagetools inspect docker.io/x/prowes:1.2.3'
+            ' --format {{ json .Manifest }}" ]] || exit 99\n'
+            f'cat "{tmp_path / "inspect"}"\nexit {status}'
+        )
+    }
+    script = "bash scripts/image_digest.sh lookup docker.io/x/prowes:1.2.3"
+    result = _run(script, tmp_path, {}, stubs)
+    assert (result.returncode == 0) == passes, result.stdout + result.stderr
+    assert result.stdout == (f"{printed}\n" if printed else "")
+
+
 @pytest.mark.parametrize(
     ("digest", "passes"),
     [
@@ -979,19 +1039,15 @@ def test_python_of_image() -> None:
         (f"{DIGEST}\nx", False),
     ],
 )
-def test_image_digest_check_runs(
-    tmp_path: Path, workflow: str, job: str, digest: str, passes: bool
-) -> None:
+def test_image_digest_check_runs(tmp_path: Path, digest: str, passes: bool) -> None:
     """Only a SHA-256 digest of the pushed image is scanned and signed.
 
     Args:
         tmp_path: The working directory of the step.
-        workflow: The workflow file name.
-        job: The job whose check runs.
         digest: The digest output by `push`.
         passes: Whether the check passes.
     """
-    script = _script(workflow, job, "Check image digest")
+    script = DIGEST_CHECK
     result = _run(script, tmp_path, {"DIGEST": digest})
     assert (result.returncode == 0) == passes, result.stdout + result.stderr
 
