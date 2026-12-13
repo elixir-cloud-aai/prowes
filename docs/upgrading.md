@@ -480,7 +480,7 @@ proWES serves WES 1.1.0 instead of 1.0.1 (see [API](api.md#wes-110)):
   served: read at WES instances of WES 1.1, else from the stored task logs
   (see [Tasks](api.md#tasks)). Task logs of runs tracked from now on keep
   the `id` and `tes_uri` of the WES instance; run logs get `task_logs_url`
-  where the WES instance gives one and `server.public_url` is set. Runs
+  where `server.public_url` is set (for every run). Runs
   stored by earlier versions need no migration: their task logs, without
   identifiers, get their positions as identifiers.
 - `workflow_engine` and `workflow_engine_version` in `POST /runs` are

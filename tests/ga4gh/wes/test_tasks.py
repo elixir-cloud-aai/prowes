@@ -763,16 +763,33 @@ def _run_log_client(
     return TokenClient(init_app(), token)
 
 
+@pytest.mark.parametrize(
+    "wes_endpoint",
+    [
+        {"host": BACKEND_URL, "run_id": "R", "wes_version": "1.1"},
+        {"host": BACKEND_URL, "run_id": "R", "wes_version": "1.0"},
+        {"host": BACKEND_URL, "run_id": "R"},
+        None,
+    ],
+    ids=["WES 1.1", "WES 1.0", "unknown version", "no WES endpoint"],
+)
 def test_run_log_task_logs_url(
     add_overlay: Callable[[str], None],
     token: str,
     mongodb: MongoClient[dict[str, Any]],
+    wes_endpoint: dict[str, Any] | None,
 ) -> None:
-    """Run logs get the URL of their tasks at proWES if their WES gave one."""
+    """Run logs get the URL of their tasks at proWES, whatever their WES.
+
+    proWES serves the tasks of every run (at the WES instance, or from the
+    stored task logs); stored URLs (e.g., of the WES instance) are never
+    returned.
+    """
     client = _run_log_client(add_overlay, token, public_url=True)
-    _insert(
-        mongodb,
-        wes_endpoint={"host": BACKEND_URL, "run_id": "R", "has_task_logs_url": True},
+    _insert(mongodb, wes_endpoint=wes_endpoint)
+    mongodb[RUN_DB][RUN_COLLECTION].update_one(
+        {"run_log.run_id": RUN_ID},
+        {"$set": {"run_log.task_logs_url": "https://wes.example.org/tasks"}},
     )
     with client:
         response = client.get(f"{BASE_PATH}/runs/{RUN_ID}")
@@ -783,29 +800,17 @@ def test_run_log_task_logs_url(
     assert response.json()["task_logs"] == [*STORED_TASK_LOGS[:2], {"cmd": ["echo"]}]
 
 
-@pytest.mark.parametrize(
-    ("public_url", "wes_endpoint"),
-    [
-        (True, {"host": BACKEND_URL, "run_id": "R"}),
-        (True, {"host": BACKEND_URL, "has_task_logs_url": False}),
-        (True, None),
-        (False, {"host": BACKEND_URL, "has_task_logs_url": True}),
-    ],
-    ids=["none given", "flag false", "no WES endpoint", "no public URL"],
-)
 def test_run_log_without_task_logs_url(
     add_overlay: Callable[[str], None],
     token: str,
     mongodb: MongoClient[dict[str, Any]],
-    public_url: bool,
-    wes_endpoint: dict[str, Any] | None,
 ) -> None:
-    """Run logs get no task list URL unless their WES gave one and with a public URL.
+    """Without a public URL, run logs get no task list URL.
 
     Stored ones (e.g., of the WES instance) are never returned.
     """
-    client = _run_log_client(add_overlay, token, public_url=public_url)
-    _insert(mongodb, wes_endpoint=wes_endpoint)
+    client = _run_log_client(add_overlay, token, public_url=False)
+    _insert(mongodb)
     mongodb[RUN_DB][RUN_COLLECTION].update_one(
         {"run_log.run_id": RUN_ID},
         {"$set": {"run_log.task_logs_url": "https://wes.example.org/tasks"}},

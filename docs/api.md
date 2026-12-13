@@ -54,7 +54,7 @@ What proWES does with the additions of WES 1.1.0 so far:
 | Addition | proWES |
 | --- | --- |
 | `workflow_engine` and `workflow_engine_version` of `POST /runs` | Stored, returned in the run log (`request`) and forwarded to WES instances of WES 1.1, the only ones that can run them (see [WES versions](wes-versions.md#routing)); empty fields choose no engine and are left out. `workflow_engine_version` requires `workflow_engine`, as specified; both must be form fields, not files |
-| Task endpoints, `task_logs_url` of run logs | Served (see [Tasks](#tasks)); run logs keep `task_logs` (deprecated in WES 1.1.0), as the WES instance sent them: `TaskLog` objects (with `id` and `tes_uri`) or `Log` objects; `task_logs_url` is the URL of the tasks at proWES, where the run log of the WES instance has one |
+| Task endpoints, `task_logs_url` of run logs | Served (see [Tasks](#tasks)); run logs keep `task_logs` (deprecated in WES 1.1.0), as the WES instance sent them: `TaskLog` objects (with `id` and `tes_uri`) or `Log` objects; `task_logs_url` is the URL of the tasks at proWES, for every run where `server.public_url` is set |
 | `system_logs` of logs | Stored from the run logs of the WES instance and returned in `run_log` and `task_logs` |
 | State `PREEMPTED` | Tracked as a final state and returned as is (see [Run states](#run-states)) |
 | `RunSummary` in `GET /runs` | Runs are listed as `RunSummary` (identifier, state, start and end time, tags), which WES 2.0.0 will require, as the description of `RunListResponse` in WES 1.1.0 announces (see [Run lists](#run-lists)) |
@@ -244,8 +244,9 @@ asks for (see [Run states](#run-states)). Other errors become `500` ("The
 remote WES service answered with an error."), and so do invalid responses
 and WES instances that can't be reached.
 
-Run logs (`GET /runs/{run_id}`) have `task_logs_url` if the run log of the
-WES instance has one: the URL of `GET /runs/{run_id}/tasks` at proWES,
+Run logs (`GET /runs/{run_id}`) have `task_logs_url`, as proWES serves the
+tasks of every run (at the WES instance, or from the stored task logs, also
+for runs at WES 1.0): the URL of `GET /runs/{run_id}/tasks` at proWES,
 built from `server.public_url` (see [WES
 instances](configuration.md#wes-instances)), never the URL of the WES
 instance, which clients can't use without its credentials. Without

@@ -191,15 +191,16 @@ token="${user_token}"
 check GET /runs/unknwn 404 '.status == 404'
 check GET /runs/unknwn/status 404 '.status == 404'
 # The tasks of a run at WES 1.0 (the fake WES) are its stored task logs,
-# with their positions as identifiers, paged by proWES; run logs of WES 1.0
-# have no task list URL
+# with their positions as identifiers, paged by proWES; its run log has the
+# URL of the tasks at proWES too
 check GET "/runs/${id}/tasks?page_size=2" 200 \
   '[.task_logs[].id] == ["0", "1"] and .task_logs[1].name == "align" and .next_page_token == "stored:2"'
 check GET "/runs/${id}/tasks?page_size=2&page_token=stored:2" 200 \
   '[.task_logs[].id] == ["2"] and .next_page_token == ""'
 check GET "/runs/${id}/tasks/1" 200 '.id == "1" and .name == "align"'
 check GET "/runs/${id}/tasks/9" 404 '.status == 404'
-check GET "/runs/${id}" 200 '(has("task_logs_url") | not) and (.task_logs | length) == 3'
+check GET "/runs/${id}" 200 \
+  "(.task_logs_url | endswith(\"/ga4gh/wes/v1/runs/${id}/tasks\")) and (.task_logs | length) == 3"
 # A run that chooses the engine goes to the fake WES of WES 1.1.0, which
 # serves the tasks: proWES reads them there, with page tokens of the fake
 # WES passed on, and its run log has the URL of the tasks at proWES

@@ -349,24 +349,9 @@ def test_track_run_task_logs_of_wes_1_1(monkeypatch: pytest.MonkeyPatch) -> None
     assert task_logs[0]["id"] == "t1"
     assert task_logs[0]["tes_uri"] == "https://tes.example.org/t1"
     assert "id" not in task_logs[1]
-    assert document["wes_endpoint"]["has_task_logs_url"] is True
+    # proWES serves the tasks under its own URL
     assert "task_logs_url" not in document["run_log"]
-
-
-@pytest.mark.parametrize("task_logs_url", [None, "", 1])
-@pytest.mark.usefixtures("run")
-def test_track_run_without_task_logs_url(
-    monkeypatch: pytest.MonkeyPatch, task_logs_url: Any
-) -> None:
-    """Run logs without a (usable) `task_logs_url` note none."""
-    _fake_remote(monkeypatch, [RunStatus(run_id=REMOTE_RUN_ID, state=State.COMPLETE)])
-    monkeypatch.setattr(
-        WesClient,
-        "get_run",
-        lambda *_args, **_kwargs: {"task_logs_url": task_logs_url},
-    )
-    assert _track() == TASK_ID
-    assert "has_task_logs_url" not in _stored()["wes_endpoint"]
+    assert "has_task_logs_url" not in document["wes_endpoint"]
 
 
 @pytest.mark.usefixtures("run")

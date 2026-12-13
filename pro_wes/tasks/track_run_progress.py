@@ -317,10 +317,9 @@ def _update_run_log(
     status requests, its run identifier is that of the remote WES (the run
     keeps its own), and its run request is left out (cwl-WES sends one that
     doesn't conform to the model). Task logs keep the identifier and TES URI
-    of `TaskLog` (WES 1.1.0) where the remote WES sends them. Of a
-    `task_logs_url`, only that there is one is kept (in the WES endpoint of
-    the run, `has_task_logs_url`), as proWES serves the tasks under its own
-    URL. Run logs are informational: if the remote
+    of `TaskLog` (WES 1.1.0) where the remote WES sends them; a
+    `task_logs_url` is not kept, as proWES serves the tasks of every run
+    under its own URL. Run logs are informational: if the remote
     WES is unavailable or a field is invalid, a warning is logged, and the
     state of the run is left as it is.
 
@@ -346,12 +345,6 @@ def _update_run_log(
         )
         return db_client.get_document()
     response = upgrade_run_log(response, wes_version)
-    # only whether there is one: proWES serves the tasks under its own URL
-    task_logs_url = response.get("task_logs_url")
-    if isinstance(task_logs_url, str) and task_logs_url:
-        db_client.upsert_fields_in_root_object(
-            root="wes_endpoint", has_task_logs_url=True
-        )
     fields: dict[str, Any] = {}
     for key, adapter in RUN_LOG_FIELDS.items():
         if key not in response:

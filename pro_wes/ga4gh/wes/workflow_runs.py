@@ -891,7 +891,6 @@ class WorkflowRuns:
             projection={
                 "user_id": True,
                 "run_log": True,
-                "wes_endpoint.has_task_logs_url": True,
                 "_id": False,
             },
         )
@@ -910,13 +909,13 @@ class WorkflowRuns:
         )
 
         response = self._run_log_response(run_id=run_id, run_log=document["run_log"])
-        # never stored, but never the URL of the WES instance either
+        # never stored, but never the URL of the WES instance either: proWES
+        # serves the tasks of every run (at the WES instance, or from the
+        # stored task logs)
         response.pop("task_logs_url", None)
-        wes_endpoint = document.get("wes_endpoint")
-        if isinstance(wes_endpoint, dict) and wes_endpoint.get("has_task_logs_url"):
-            task_logs_url = _task_logs_url()
-            if task_logs_url is not None:
-                response["task_logs_url"] = task_logs_url
+        task_logs_url = _task_logs_url()
+        if task_logs_url is not None:
+            response["task_logs_url"] = task_logs_url
         return response
 
     def get_run_status(

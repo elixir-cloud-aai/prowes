@@ -478,10 +478,6 @@ class WesEndpoint(BaseModel):
         wes_version: WES version of the WES instance that the run was
             forwarded in (e.g., `1.0`; cf. :py:mod:`pro_wes.ga4gh.wes.versions`);
             none for runs stored by earlier versions of proWES.
-        has_task_logs_url: Whether a run log of the WES instance had a
-            `task_logs_url` (WES 1.1.0), so that the run log of proWES gets
-            one, too; the URL itself is not kept, as proWES serves the tasks
-            under its own (`GET /runs/{run_id}/tasks`).
 
     Attributes:
         host: Host at which the WES API is served that is processing this
@@ -494,15 +490,12 @@ class WesEndpoint(BaseModel):
         run_id: Identifier for workflow run on external WES endpoint.
         wes_version: WES version of the WES instance that the run was
             forwarded in.
-        has_task_logs_url: Whether a run log of the WES instance had a
-            `task_logs_url`.
     """
 
     host: str
     base_path: str | None = "/ga4gh/wes/v1"
     run_id: str | None = None
     wes_version: str | None = None
-    has_task_logs_url: bool | None = None
 
 
 class DbDocument(BaseModel):
