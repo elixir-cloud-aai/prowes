@@ -1530,3 +1530,23 @@ def test_readiness_checks_run(
     assert len(found) == len(annotations), found
     for line, expected in zip(found, annotations, strict=True):
         assert line.startswith(expected), (line, expected)
+
+
+def test_helm_versions_equal() -> None:
+    """Every job sets up the same Helm version, with the same action pin.
+
+    The release packages and pushes the chart with the Helm version that CI
+    lints, tests and installs it with; Dependabot bumps the action, but not
+    the `version` input, which is bumped by hand in all jobs.
+    """
+    setups = [
+        step
+        for workflow in sorted(WORKFLOWS.glob("*.yml"))
+        for job in _load(workflow)["jobs"].values()
+        for step in _uses(job, "azure/setup-helm")
+    ]
+    assert len(setups) >= 2
+    assert len({step["uses"] for step in setups}) == 1
+    versions = {step["with"]["version"] for step in setups}
+    assert len(versions) == 1, versions
+    assert re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", versions.pop())
