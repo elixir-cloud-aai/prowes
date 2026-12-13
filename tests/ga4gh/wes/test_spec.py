@@ -124,22 +124,15 @@ ALLOWED_DEVIATIONS: dict[str, Callable[[Location, Any], bool]] = {
     "409 of POST /runs/{run_id}/cancel": lambda loc, _: (
         loc == ("paths", "/runs/{run_id}/cancel", "post", "responses", 409)
     ),
-    "descriptions of 401, 403 and 500 of cancellations and tasks": lambda loc, _: (
+    "descriptions of 401, 403 and 500 of cancellations, 500 of tasks": lambda loc, _: (
         loc
         in {
-            (
-                "paths",
-                path,
-                method,
-                "responses",
-                status,
-                "description",
+            ("paths", path, method, "responses", status, "description")
+            for path, method, statuses in (
+                ("/runs/{run_id}/cancel", "post", (401, 403, 500)),
+                *((task_path, "get", (500,)) for task_path in TASK_PATHS),
             )
-            for path, method in (
-                ("/runs/{run_id}/cancel", "post"),
-                *((task_path, "get") for task_path in TASK_PATHS),
-            )
-            for status in (401, 403, 500)
+            for status in statuses
         }
     ),
     "access tokens (bearer tokens), but for the service info": lambda loc, _: (

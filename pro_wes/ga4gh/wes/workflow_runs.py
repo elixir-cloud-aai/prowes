@@ -31,6 +31,7 @@ from pro_wes.config_models import CustomConfig
 from pro_wes.exceptions import (
     AttachmentTooLarge,
     BadRequest,
+    EngineCredentialsRefused,
     EngineInvalidResponse,
     EngineRefused,
     EngineRequestNotSent,
@@ -329,6 +330,16 @@ REMOTE_ERRORS: dict[int, type[Exception]] = {
 
 TASKS_VERSION = WesVersion(1, 1)
 """First WES version with the task endpoints (`GET /runs/{run_id}/tasks`)."""
+
+# Errors of WES instances to requests for tasks that proWES answers with,
+# by status; others become `500` (`EngineRefused`). Unlike for forwarded
+# runs and cancellations, `401` and `403` don't become the client's: the
+# requests carry only the credentials of proWES
+TASK_ERRORS: dict[int, type[Exception]] = {
+    400: BadRequest,
+    401: EngineCredentialsRefused,
+    403: EngineCredentialsRefused,
+}
 
 TASKS_NOT_SERVED = frozenset({404, 405, 501})
 """Statuses of answers of WES instances to the task endpoints after which
@@ -1119,7 +1130,7 @@ class WorkflowRuns:
 
         Raises:
             pro_wes.exceptions.Forbidden: The requester is not allowed to
-                access the run, or the WES instance answered with `403`.
+                access the run.
             pro_wes.exceptions.RunNotFound: The requested workflow run is not
                 available.
             foca.errors.InvalidFieldsProblem: The page size is out of bounds
@@ -1127,7 +1138,10 @@ class WorkflowRuns:
                 one of the WES instance reached the stored task logs
                 (`400`).
             pro_wes.exceptions.BadRequest: The WES instance answered with
-                `400`; `401` likewise (`Unauthorized`).
+                `400`.
+            pro_wes.exceptions.EngineCredentialsRefused: The WES instance
+                answered with `401` or `403`: it refused the credentials of
+                proWES (`500`).
             pro_wes.exceptions.EngineRefused: The WES instance answered with
                 another error.
             pro_wes.exceptions.EngineInvalidResponse: The WES instance sent
@@ -1203,13 +1217,16 @@ class WorkflowRuns:
 
         Raises:
             pro_wes.exceptions.Forbidden: The requester is not allowed to
-                access the run, or the WES instance answered with `403`.
+                access the run.
             pro_wes.exceptions.RunNotFound: The requested workflow run is not
                 available.
             pro_wes.exceptions.TaskNotFound: The run has no task of the
                 identifier.
             pro_wes.exceptions.BadRequest: The WES instance answered with
-                `400`; `401` likewise (`Unauthorized`).
+                `400`.
+            pro_wes.exceptions.EngineCredentialsRefused: The WES instance
+                answered with `401` or `403`: it refused the credentials of
+                proWES (`500`).
             pro_wes.exceptions.EngineRefused: The WES instance answered with
                 another error.
             pro_wes.exceptions.EngineInvalidResponse: The WES instance sent
@@ -1323,7 +1340,10 @@ class WorkflowRuns:
 
         Raises:
             pro_wes.exceptions.BadRequest: The WES instance answered with
-                `400`; `401` and `403` likewise (cf. `REMOTE_ERRORS`).
+                `400` (cf. `TASK_ERRORS`).
+            pro_wes.exceptions.EngineCredentialsRefused: The WES instance
+                answered with `401` or `403`: it refused the credentials of
+                proWES.
             pro_wes.exceptions.EngineRefused: The WES instance answered with
                 another error.
             pro_wes.exceptions.EngineInvalidResponse: The WES instance sent
@@ -1354,7 +1374,7 @@ class WorkflowRuns:
             run_id,
             response.status_code,
         )
-        raise REMOTE_ERRORS.get(response.status_code, EngineRefused)
+        raise TASK_ERRORS.get(response.status_code, EngineRefused)
 
     @staticmethod
     def _stored_tasks(run_id: str, document: dict[str, Any]) -> list[dict[str, Any]]:

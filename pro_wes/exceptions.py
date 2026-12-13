@@ -26,6 +26,7 @@ from pymongo.errors import PyMongoError
 __all__ = [
     "AttachmentTooLarge",
     "BadRequest",
+    "EngineCredentialsRefused",
     "EngineInvalidResponse",
     "EngineOutcomeUnknown",
     "EngineProblem",
@@ -114,6 +115,16 @@ class EngineRefused(EngineProblem):
 
     E.g., the remote run is unknown there, or has finished; errors that
     proWES passes on as its own (`400`, `401`, `403`) are raised as those.
+    """
+
+
+class EngineCredentialsRefused(EngineRefused):
+    """The external workflow engine refused the credentials of proWES.
+
+    It answered a request that carried the credentials of proWES (never
+    the client's), e.g., for the tasks of a run, with `401` or `403`: a
+    problem of proWES's configuration or of the WES instance, not of the
+    client's credentials.
     """
 
 
@@ -352,6 +363,11 @@ exceptions = {
     EngineRefused: {
         "title": "Internal server error",
         "detail": "The remote WES service answered with an error.",
+        "status": 500,
+    },
+    EngineCredentialsRefused: {
+        "title": "Internal server error",
+        "detail": "The remote WES service refused the credentials of proWES.",
         "status": 500,
     },
     EngineInvalidResponse: {

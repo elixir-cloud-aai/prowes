@@ -184,11 +184,6 @@ def _tasks(client: Client, query: str = "") -> Any:
 # Problem details of errors of the remote WES that proWES passes on
 PASSED_ON: dict[int, dict[str, Any]] = {
     400: {"title": "Bad request", "detail": "The request is malformed."},
-    401: {"title": "Unauthorized", "detail": "The request is unauthorized."},
-    403: {
-        "title": "Forbidden",
-        "detail": "The requester is not authorized to perform this action.",
-    },
 }
 REMOTE_REFUSED: dict[str, Any] = {
     "title": "Internal server error",
@@ -198,6 +193,13 @@ REMOTE_REFUSED: dict[str, Any] = {
 INVALID_RESPONSE: dict[str, Any] = {
     "title": "Internal server error",
     "detail": "The remote WES service sent an invalid response.",
+    "status": 500,
+}
+# The WES instance refused the credentials of proWES (`401`, `403`): a
+# server-side problem, not one of the client's credentials
+CREDENTIALS_REFUSED: dict[str, Any] = {
+    "title": "Internal server error",
+    "detail": "The remote WES service refused the credentials of proWES.",
     "status": 500,
 }
 TASK_NOT_FOUND: dict[str, Any] = {
@@ -294,10 +296,9 @@ def test_list_tasks_remote_invalid(
 @pytest.mark.parametrize(
     ("status", "expected"),
     [
-        *(
-            (status, {**problem, "status": status})
-            for status, problem in PASSED_ON.items()
-        ),
+        (400, {**PASSED_ON[400], "status": 400}),
+        (401, CREDENTIALS_REFUSED),
+        (403, CREDENTIALS_REFUSED),
         *((status, REMOTE_REFUSED) for status in (409, 500, 502, 503)),
     ],
 )
@@ -308,7 +309,11 @@ def test_list_tasks_remote_error(
     status: int,
     expected: dict[str, Any],
 ) -> None:
-    """Errors of the remote WES: `400`, `401` and `403` passed on, others `500`."""
+    """Errors of the remote WES: `400` passed on, others `500`.
+
+    `401` and `403` refuse the credentials of proWES (never the client's,
+    which are not sent), so the client gets no `401` or `403` for them.
+    """
     _insert(mongodb)
     _answer(monkeypatch, status, {"msg": "refused", "status_code": status})
     response = _tasks(foca_client)
@@ -601,7 +606,12 @@ def test_get_task_remote_invalid(
 
 @pytest.mark.parametrize(
     ("status", "expected"),
-    [(403, {**PASSED_ON[403], "status": 403}), (500, REMOTE_REFUSED)],
+    [
+        (400, {**PASSED_ON[400], "status": 400}),
+        (401, CREDENTIALS_REFUSED),
+        (403, CREDENTIALS_REFUSED),
+        (500, REMOTE_REFUSED),
+    ],
 )
 def test_get_task_remote_error(
     foca_client: Client,

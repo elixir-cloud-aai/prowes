@@ -23,7 +23,7 @@ fills in OpenAPI defaults, e.g., `style` of parameters):
 | Schemas `Service` and `ServiceType` | The schemas of the GA4GH service info 1.0.0, which WES references on GitHub |
 | Schema `ProblemDetails`, used by all error responses instead of `ErrorResponse` (`msg`, `status_code`) | Errors are problem details (see [Errors](#errors)); `ErrorResponse` stays in the specification, unused |
 | `400` of the endpoints of a run (`/runs/{run_id}...`); `413`, `415` and `503` of `POST /runs`; `409` of `POST /runs/{run_id}/cancel` | proWES extensions: statuses that proWES answers with (`400` for unknown or invalid parameters, which all operations reject), but WES doesn't declare (clients generated from the published WES specification don't know them) |
-| Descriptions of `401`, `403` and `500` of `POST /runs/{run_id}/cancel`, `GET /runs/{run_id}/tasks` and `GET /runs/{run_id}/tasks/{task_id}` (and of their `400`) | They may also be the answer of the WES instance to the cancellation (see [Run states](#run-states)) or to the request for tasks (see [Tasks](#tasks)) |
+| Descriptions of `401`, `403` and `500` of `POST /runs/{run_id}/cancel`, of `500` of `GET /runs/{run_id}/tasks` and `GET /runs/{run_id}/tasks/{task_id}` (and of their `400`) | They may also be the answer of the WES instance to the cancellation (see [Run states](#run-states)) or to the request for tasks (see [Tasks](#tasks)) |
 
 Statuses that any request can get, whatever its operation, are not declared
 per operation: `404` for unknown paths, `405 Method Not Allowed`, and `413
@@ -236,11 +236,13 @@ task logs once the worker has read the run log of the WES instance, when it
 starts tracking the run and once the run has finished; a run that is still
 running may list no tasks or not all of them yet.
 
-Other answers of the WES instance are handled as those to cancellations
-(see [Run states](#run-states)): `400`, `401` and `403` are passed on,
-other errors become `500` ("The remote WES service answered with an
-error."), and so do invalid responses and WES instances that can't be
-reached.
+Other answers of the WES instance: `400` is passed on. `401` and `403`
+become `500` ("The remote WES service refused the credentials of
+proWES."): the requests carry only proWES's credentials, so they say
+nothing about the client's, unlike for cancellations, which the client
+asks for (see [Run states](#run-states)). Other errors become `500` ("The
+remote WES service answered with an error."), and so do invalid responses
+and WES instances that can't be reached.
 
 Run logs (`GET /runs/{run_id}`) have `task_logs_url` if the run log of the
 WES instance has one: the URL of `GET /runs/{run_id}/tasks` at proWES,

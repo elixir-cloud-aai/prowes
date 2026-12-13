@@ -279,8 +279,8 @@ TASK_RUN: dict[str, Any] = {
     ("status", "body", "expected"),
     [
         (400, b'{"msg": "malformed", "status_code": 400}', 400),
-        (401, b'{"msg": "no token", "status_code": 401}', 401),
-        (403, b'{"msg": "not yours", "status_code": 403}', 403),
+        (401, b'{"msg": "no token", "status_code": 401}', 500),
+        (403, b'{"msg": "not yours", "status_code": 403}', 500),
         (500, b'{"msg": "failed", "status_code": 500}', 500),
         (200, b'{"task_logs": 1, "id": 1}', 500),
     ],
