@@ -8,8 +8,8 @@
 # release). Accepted findings are listed in `.trivyignore.yaml`. The highest
 # release is the highest version (pre-releases included, as all releases
 # are pre-releases until 1.0.0) among the published GitHub releases, whose
-# image tag is the version (`X.Y.Z`; nothing is tagged `latest`, see
-# `release.yml`). Scheduled runs use this workflow (with its pin of the
+# image tag is the version (`X.Y.Z`; `latest` moves only to final releases,
+# see `release.yml`). Scheduled runs use this workflow (with its pin of the
 # shared action `elixir-cloud-aai/.github/actions/scan-image`) and
 # `.trivyignore.yaml` as on the default branch (`dev`), and file their
 # findings under it, so findings accepted on `dev` after a release apply to
@@ -49,15 +49,22 @@ jobs:
       contents: read
       security-events: write # upload SARIF to code scanning
     steps:
-      # For `.trivyignore.yaml`
+      # For `.trivyignore.yaml` and `scripts/release_version.py`
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # For `scripts/release_version.py` (standard library only); the
+      # Python version of `ci.yml`
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
       # The highest version among the tags of the published releases (not
       # drafts) that are release versions (`vX.Y.Z`, `vX.Y.ZaN`, `vX.Y.ZbN`,
       # `vX.Y.ZrcN`, as `release.yml` releases them), in the order of PEP
-      # 440 (`X.Y.Za1` < `X.Y.Zb1` < `X.Y.Zrc1` < `X.Y.Z`). Without a
+      # 440 (`X.Y.Za1` < `X.Y.Zb1` < `X.Y.Zrc1` < `X.Y.Z`;
+      # `scripts/release_version.py`). Without a
       # release, the scan is skipped (images published before the first
       # release are neither scanned nor signed). Fails if the releases can't
       # be listed, so that a failed lookup doesn't skip the scan unnoticed
@@ -68,27 +75,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           tags="$(gh release list --exclude-drafts --limit 1000 --json tagName --jq '.[].tagName')"
-          pattern='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)((a|b|rc)(0|[1-9][0-9]*))?$'
-          keys=""
-          while IFS= read -r tag; do
-              if [[ "${tag}" =~ ${pattern} ]]; then
-                  # Final releases sort after their pre-releases
-                  case "${BASH_REMATCH[5]}" in
-                      a) kind=0 ;;
-                      b) kind=1 ;;
-                      rc) kind=2 ;;
-                      *) kind=3 ;;
-                  esac
-                  keys+="${BASH_REMATCH[1]} ${BASH_REMATCH[2]} ${BASH_REMATCH[3]} ${kind} ${BASH_REMATCH[6]:-0} ${tag#v}"$'\n'
-              fi
-          done <<< "${tags}"
-          version="$(sort -k1,1n -k2,2n -k3,3n -k4,4n -k5,5n <<< "${keys}" | tail -n 1 | cut -d ' ' -f 6)"
-          if [[ -z "${version}" ]]; then
-              echo "::notice::No release yet: skipping the scan"
-              exit 0
-          fi
-          echo "Highest release: ${version}"
-          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+          python scripts/release_version.py highest <<< "${tags}" >> "${GITHUB_OUTPUT}"
       - name: Scan image
         if: steps.release.outputs.version != ''
         uses: elixir-cloud-aai/.github/actions/scan-image@dcd7fa1486ed33b3d7f680d00510de71bfbfb82e # v1.3.0

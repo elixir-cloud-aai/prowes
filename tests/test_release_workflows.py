@@ -18,6 +18,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 from typing import Any
 
 import pytest
@@ -128,8 +129,10 @@ def _run(
     """Run a step's script as GitHub runs steps without `shell:`.
 
     That is `bash -e` (no `pipefail`), with stand-ins for commands placed
-    first in `PATH` and `GITHUB_OUTPUT` pointing to `cwd/output`. Needs
-    `bash`, GNU coreutils and `jq`, as on the GitHub runners.
+    first in `PATH` and `GITHUB_OUTPUT` pointing to `cwd/output`. As in a
+    checkout, `cwd/scripts` is the repository's `scripts/`, and `python`
+    is the interpreter of the tests (as `actions/setup-python` provides
+    it). Needs `bash`, GNU coreutils and `jq`, as on the GitHub runners.
 
     Args:
         script: The script.
@@ -144,7 +147,10 @@ def _run(
     assert bash
     bin_dir = cwd / "bin"
     bin_dir.mkdir(exist_ok=True)
-    for name, body in (stubs or {}).items():
+    if not (cwd / "scripts").exists():
+        (cwd / "scripts").symlink_to(ROOT / "scripts", target_is_directory=True)
+    stubs = {"python": f'exec "{sys.executable}" "$@"', **(stubs or {})}
+    for name, body in stubs.items():
         stub = bin_dir / name
         stub.write_text(f"#!{bash}\n{body}\n")
         stub.chmod(0o755)
@@ -499,7 +505,7 @@ def test_chart_version_runs(
     output = (tmp_path / "output").read_text()
     if chart_version is None:
         assert result.returncode != 0
-        assert "tag a new version" in result.stdout
+        assert "tag a new version" in result.stderr
         assert output == ""
         return
     assert result.returncode == 0, result.stdout + result.stderr
@@ -511,6 +517,30 @@ def test_chart_version_runs(
     chart_readme = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(chart_readme)
     assert chart_readme.chart_version(version) == chart_version
+
+
+def test_versions_parsed_by_one_script() -> None:
+    """Release versions are parsed and ordered by `scripts/release_version.py`.
+
+    The chart version (`prepare`), the `latest` decision (`release-image`)
+    and the highest release (`scan.yml`) use its commands, so that no
+    workflow has a version pattern of its own.
+    """
+    calls = {
+        ("release.yml", "prepare", "Derive chart version"): "chart-version",
+        (
+            "release.yml",
+            "release-image",
+            "Check whether this is the highest release",
+        ): "latest",
+        ("scan.yml", "scan", "Find the highest release"): "highest",
+    }
+    for (workflow, job, step), command in calls.items():
+        assert f"python scripts/release_version.py {command}" in _script(
+            workflow, job, step
+        ), (workflow, job, step)
+    for workflow in ("release.yml", "scan.yml"):
+        assert "BASH_REMATCH" not in (WORKFLOWS / workflow).read_text(), workflow
 
 
 @pytest.mark.parametrize("job", CHART_CHECKS)
