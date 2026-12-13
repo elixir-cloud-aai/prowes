@@ -102,6 +102,9 @@ ISSUER = "https://fake-wes/oidc/"
 IDP_PATH = "/oidc/"
 AUDIENCE = "prowes-smoke"
 TOKEN_SECONDS = 3600
+# Throwaway test key of the fake identity provider (never a real secret);
+# 2048 bits as common identity providers use for RS256
+# nosemgrep:python.cryptography.security.insufficient-rsa-key-size.insufficient-rsa-key-size  # noqa: E501
 KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 # New for each start too, so that proWES fetches the new key after a restart
 KEY_ID = uuid.uuid4().hex
@@ -658,6 +661,8 @@ def create_certificates(directory: Path) -> None:
         if expiry > now + datetime.timedelta(days=1):
             return
     validity = datetime.timedelta(days=365)
+    # Throwaway test key of the fake TLS setup (P-256, the common TLS curve)
+    # nosemgrep:python.cryptography.security.insufficient-ec-key-size.insufficient-ec-key-size  # noqa: E501
     ca_key = ec.generate_private_key(ec.SECP256R1())
     ca_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Fake WES CA")])
     ca_ski = x509.SubjectKeyIdentifier.from_public_key(ca_key.public_key())
@@ -687,6 +692,8 @@ def create_certificates(directory: Path) -> None:
         .add_extension(ca_ski, critical=False)
         .sign(ca_key, hashes.SHA256())
     )
+    # Throwaway test key of the fake TLS setup (P-256, the common TLS curve)
+    # nosemgrep:python.cryptography.security.insufficient-ec-key-size.insufficient-ec-key-size  # noqa: E501
     key = ec.generate_private_key(ec.SECP256R1())
     names: list[x509.GeneralName] = [x509.DNSName(host) for host in HOSTS]
     names.append(x509.IPAddress(ipaddress.ip_address("127.0.0.1")))
