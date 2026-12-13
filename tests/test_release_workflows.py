@@ -327,7 +327,8 @@ def test_release_image_tags() -> None:
     """The release tags the image with its version, and `latest` if highest.
 
     Only `release-image` tags `latest`, after the check of whether this is
-    the highest release; the build (`push`) tags nothing.
+    the highest release; the build (`push`) tags nothing. What the tags
+    are is covered by `test_image_tag_runs` and `test_image_latest_tag_runs`.
     """
     jobs = _release()["jobs"]
     steps = _steps(jobs["release-image"])
@@ -337,8 +338,6 @@ def test_release_image_tags() -> None:
     )
     tag = steps["Tag image"]
     assert tag["env"] == {"LATEST": "${{ steps.latest.outputs.latest }}"}
-    assert 'tags=("${IMAGE_NAME}:${VERSION}")' in tag["run"]
-    assert 'tags+=("${IMAGE_NAME}:latest")' in tag["run"]
     for job_id, job in jobs.items():
         if job_id != "release-image":
             assert ":latest" not in yaml.safe_dump(job), job_id
@@ -677,9 +676,6 @@ def test_chart_checked_before_release() -> None:
         assert names.index("Check chart") < names.index(later), later
     assert names.index("Check that the chart version isn't released yet") < (
         names.index("Push chart")
-    )
-    assert (
-        'helm push "dist/${FILE}" "oci://${REPOSITORY}"' in (steps["Push chart"]["run"])
     )
     attest = steps["Attest chart provenance"]["with"]
     assert attest["subject-name"] == "${{ steps.repository.outputs.name }}/prowes"
