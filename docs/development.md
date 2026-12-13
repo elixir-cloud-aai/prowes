@@ -561,7 +561,7 @@ Features and fixes are merged into `dev`, the default branch. Branch `main`
 only ever moves forward to commits of `dev` that are released, and the
 release workflow fails unless the tagged commit is on `main`.
 
-1. A release-prep pull request (feather lane: metadata only) sets `version`
+1. A release-prep pull request sets `version`
    (`X.Y.Z`) and `date-released` (the planned day of the tag, `YYYY-MM-DD`)
    in `CITATION.cff`, which Zenodo archives with each release, and adds the
    curated release notes `docs/releases/X.Y.Z.md` (see [Release
@@ -627,10 +627,10 @@ Triggered by the tag, the workflow runs these jobs:
 
 | Job | Name | What it does |
 | --- | --- | --- |
-| `prepare` | Prepare release | Checks the tag (annotated, signature verified by GitHub, the name of the signed tag object), the commit (on `main`, CI passed for a push of it to `dev`; if CI hasn't finished, failed or was cancelled, re-run CI, then the release workflow) and `CITATION.cff` (the release version and a release date) with the shared action [`check-release`](https://github.com/elixir-cloud-aai/.github/tree/main/actions/check-release), the curated notes with `publish-release` (`check-only`; also that no published release of the tag exists), the form of the version (`X.Y.Z`, `X.Y.ZaN`, `X.Y.ZbN`, `X.Y.ZrcN`) and the pins of the dependencies (`scripts/check_release_pins.py`), then packages the chart |
+| `prepare` | Prepare release | Checks the tag (annotated, signature verified by GitHub, the name of the signed tag object), the commit (on `main`, CI passed for a push of it to `dev`; if CI hasn't finished, failed or was cancelled, re-run CI, then the release workflow) and `CITATION.cff` (the release version and a release date) with the shared action [`check-release`](https://github.com/elixir-cloud-aai/.github/tree/main/actions/check-release), the curated notes with `publish-release` (`check-only`; also that no published release of the tag exists), the form of the version (`X.Y.Z`, `X.Y.ZaN`, `X.Y.ZbN`, `X.Y.ZrcN`, `scripts/release_version.py`) and the pins of the dependencies (`scripts/check_release_pins.py`), then packages the chart |
 | `push` | Push release image | After approval: stops if the image tag `X.Y.Z` exists, builds the image, pushes it by digest (untagged, with SBOM and provenance attestations) and checks that the app reports the release version |
 | `scan` | Scan release image | Scans exactly that digest with [Trivy](https://trivy.dev/), without credentials; fails on fixable critical and high findings and on pip |
-| `release-image` | Release image | After approval: attests the build provenance of the scanned digest, signs it (Sigstore keyless signing) and tags it `X.Y.Z` |
+| `release-image` | Release image | After approval: attests the build provenance of the scanned digest, signs it (Sigstore keyless signing) and tags it `X.Y.Z`, and `latest` if it is the highest final release on `main` (`scripts/release_version.py`) |
 | `release-chart` | Release chart | After approval: checks that the chart artifact is the one `prepare` packaged (name and SHA-256), stops if the chart version is published, pushes it to `oci://ghcr.io/<owner>/charts/prowes`, attests and signs it there and as a file (Sigstore bundle `prowes-<chart version>.tgz.sigstore.json`) |
 | `notify` | Notify Pubgrade | Once the repository is registered at Pubgrade (see below), after approval: registers the image `X.Y.Z` there, so that deployments with a Pubgrade sidecar can follow releases |
 | `publish` | Publish release | Checks the chart again and creates the GitHub release with `publish-release`: the curated notes, then GitHub's generated notes; the chart and its Sigstore bundle attached |
@@ -826,13 +826,16 @@ packaged charts exist.
 The release workflow (jobs `prepare` and `release-chart`) and CI's jobs
 `chart`, `chart-install` and `integration` install a fixed Helm version
 (`version:` of `azure/setup-helm`). Dependabot updates the action, but not
-this version: bump it by hand, in all places.
+this version: bump it by hand, in all places (`tests/test_release_workflows.py`
+checks that they are equal).
 
 The workflows are tested in `tests/test_release_workflows.py` (names,
 environments, the order of the jobs, the shared actions; it also runs the
-shell scripts of the checks with stand-ins for `gh`, `docker` and `helm`)
-and `tests/test_workflows.py`; the scripts in `tests/test_chart_readme.py`,
-`tests/test_check_action_pins.py` and `tests/test_check_release_pins.py`,
+shell scripts of the checks, `scripts/check_chart_artifact.sh` and
+`scripts/image_digest.sh`, with stand-ins for `gh`, `git`, `docker` and
+`helm`) and `tests/test_workflows.py`; the Python scripts in
+`tests/test_chart_readme.py`, `tests/test_check_action_pins.py`,
+`tests/test_check_release_pins.py` and `tests/test_release_version.py`,
 checked like the app (ruff, mypy, coverage).
 
 ## Dependencies
