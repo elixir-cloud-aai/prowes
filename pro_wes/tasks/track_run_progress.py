@@ -311,18 +311,15 @@ def _keep_task_fields(raw: Any, dumped: Any) -> Any:
     """Add the string fields of `TaskLog` to task logs stored as `Log`.
 
     Args:
-        raw: Task logs as the remote WES sent them.
+        raw: Task logs as the remote WES sent them, valid (a list of
+            objects, or `None`).
         dumped: Task logs as validated and dumped (cf. `RUN_LOG_FIELDS`).
 
     Returns:
         The dumped task logs, each with the identifier and TES URI that the
         remote WES sent, if they are strings.
     """
-    if not isinstance(raw, list) or not isinstance(dumped, list):
-        return dumped
-    for raw_log, log in zip(raw, dumped, strict=True):
-        if not isinstance(raw_log, dict):
-            continue
+    for raw_log, log in zip(raw or [], dumped or [], strict=True):
         for name in TASK_LOG_STRING_FIELDS:
             value = raw_log.get(name)
             if isinstance(value, str) and log.get(name) is None:
