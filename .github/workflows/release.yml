@@ -566,7 +566,12 @@ jobs:
   # would leave every release of an unregistered repository waiting for an
   # approval that serves nothing. With the identifier set, the step fails if
   # the secret `PUBGRADE_TOKEN` is missing, or the identifier or token is
-  # invalid. See "Versioning and releases" in `docs/development.md`
+  # invalid. It needs only `release-image`, as in proTES: Pubgrade and its
+  # sidecars follow the image tag `X.Y.Z` (they pull it), not the chart or
+  # the GitHub release, so the image is announced as soon as it is tagged,
+  # and a failure of `release-chart` or `publish` doesn't hold it back (nor
+  # does `notify` hold them back). See "Versioning and releases" in
+  # `docs/development.md`
   notify:
     name: Notify Pubgrade
     needs: [prepare, release-image]
