@@ -318,12 +318,24 @@ def test_image_signed_after_scan(workflow: str, signer: str) -> None:
 
 
 def test_release_image_tags() -> None:
-    """The release tags the image with its version only, never `latest`."""
+    """The release tags the image with its version, and `latest` if highest.
+
+    Only `release-image` tags `latest`, after the check of whether this is
+    the highest release; the build (`push`) tags nothing.
+    """
     jobs = _release()["jobs"]
-    tag = _steps(jobs["release-image"])["Tag image"]["run"]
-    assert 'tag="${IMAGE_NAME}:${VERSION}"' in tag
-    text = yaml.safe_dump(_release())
-    assert ":latest" not in text
+    steps = _steps(jobs["release-image"])
+    names = list(steps)
+    assert names.index("Check whether this is the highest release") == (
+        names.index("Tag image") - 1
+    )
+    tag = steps["Tag image"]
+    assert tag["env"] == {"LATEST": "${{ steps.latest.outputs.latest }}"}
+    assert 'tags=("${IMAGE_NAME}:${VERSION}")' in tag["run"]
+    assert 'tags+=("${IMAGE_NAME}:latest")' in tag["run"]
+    for job_id, job in jobs.items():
+        if job_id != "release-image":
+            assert ":latest" not in yaml.safe_dump(job), job_id
     assert "latest=false" in yaml.safe_dump(jobs["push"])
     # The image reports the release version, passed to the build
     (build,) = _uses(jobs["push"], "docker/build-push-action")
@@ -1024,6 +1036,112 @@ def test_image_tag_runs(tmp_path: Path, tagged: str, passes: bool) -> None:
     env = {"IMAGE_NAME": "docker.io/x/prowes", "VERSION": "1.2.3", "DIGEST": DIGEST}
     result = _run(script, tmp_path, env, stubs)
     assert (result.returncode == 0) == passes, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize(
+    ("version", "tags", "fetch", "latest"),
+    [
+        pytest.param("0.20.0", "v0.20.0", 0, "true", id="first-release"),
+        pytest.param("0.20.0", "v0.19.0\nv0.20.0rc1\nv0.20.0", 0, "true", id="higher"),
+        pytest.param("0.10.0", "v0.9.0\nv0.9.10\nv0.10.0", 0, "true", id="numeric"),
+        pytest.param("0.19.1", "v0.19.1\nv0.20.0", 0, "false", id="older"),
+        pytest.param("0.9.0", "v0.9.0\nv0.10.0", 0, "false", id="older-numeric"),
+        pytest.param(
+            "0.20.0",
+            "v0.20.0\nv0.21.0rc1\nv1.0\nv01.0.0\nv2.0.0-x",
+            0,
+            "true",
+            id="ignored",
+        ),
+        pytest.param("0.20.0", "v0.19.0", 0, "false", id="not-on-main"),
+        pytest.param("0.21.0rc1", "v0.20.0\nv0.21.0rc1", 0, "false", id="pre-release"),
+        pytest.param("0.20.0", "v0.20.0", 1, None, id="fetch-fails"),
+    ],
+)
+def test_latest_check_runs(
+    tmp_path: Path, version: str, tags: str, fetch: int, latest: str | None
+) -> None:
+    """`latest` moves only to the highest final release on `main`.
+
+    As in proTES: from freshly fetched tags merged into `main`, so that
+    stray tags are ignored and a re-run of an older release doesn't move
+    `latest` back; the release's own tag must be among them.
+
+    Args:
+        tmp_path: The working directory of the step.
+        version: The version of the release.
+        tags: Tags on `main` that the `git` stand-in prints.
+        fetch: Exit status of the stand-in's fetch.
+        latest: The expected output `latest`; `None` if the step fails.
+    """
+    script = _script(
+        "release.yml", "release-image", "Check whether this is the highest release"
+    )
+    (tmp_path / "tags").write_text(tags + "\n")
+    stubs = {
+        "git": (
+            'if [[ "$1" == fetch ]]; then\n'
+            '    [[ "$*" == "fetch --quiet --force --tags origin '
+            '+refs/heads/main:refs/remotes/origin/main" ]] || exit 99\n'
+            f"    exit {fetch}\n"
+            "fi\n"
+            '[[ "$*" == "tag -l v* --merged origin/main" ]] || exit 98\n'
+            f'cat "{tmp_path / "tags"}"'
+        )
+    }
+    result = _run(script, tmp_path, {"VERSION": version}, stubs)
+    assert (result.returncode == 0) == (latest is not None), result.stderr
+    expected = "" if latest is None else f"latest={latest}\n"
+    assert (tmp_path / "output").read_text() == expected
+
+
+def test_release_image_checkout() -> None:
+    """`release-image` checks out the release commit with all tags."""
+    jobs = _release()["jobs"]
+    steps = _steps(jobs["release-image"])
+    (checkout,) = _uses(jobs["release-image"], "actions/checkout")
+    assert checkout["with"] == {
+        "persist-credentials": False,
+        "ref": "${{ needs.prepare.outputs.sha }}",
+        "fetch-depth": 0,
+    }
+    assert list(steps)[0] == checkout["name"]
+
+
+@pytest.mark.parametrize("latest", ["true", "false"])
+def test_image_latest_tag_runs(tmp_path: Path, latest: str) -> None:
+    """`latest` is tagged, and checked, only for the highest release.
+
+    Args:
+        tmp_path: The working directory of the step.
+        latest: The output of the check of whether this is the highest one.
+    """
+    script = _script("release.yml", "release-image", "Tag image")
+    (tmp_path / "calls").touch()
+    stubs = {
+        "docker": (
+            f'echo "$*" >> "{tmp_path / "calls"}"\n'
+            'if [[ "$3" == inspect ]]; then '
+            f'echo \'{{"digest": "{DIGEST}"}}\'; fi'
+        )
+    }
+    env = {
+        "IMAGE_NAME": "docker.io/x/prowes",
+        "VERSION": "1.2.3",
+        "DIGEST": DIGEST,
+        "LATEST": latest,
+    }
+    result = _run(script, tmp_path, env, stubs)
+    assert result.returncode == 0, result.stdout + result.stderr
+    created = [
+        line.split()[4]
+        for line in (tmp_path / "calls").read_text().splitlines()
+        if line.startswith("buildx imagetools create")
+    ]
+    expected = ["docker.io/x/prowes:1.2.3"]
+    if latest == "true":
+        expected.append("docker.io/x/prowes:latest")
+    assert created == expected
 
 
 # A commit of the job's run, and another one

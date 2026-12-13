@@ -17,7 +17,8 @@
 # - `scan`: scan exactly that digest for vulnerabilities, in a job of its
 #   own, without the release credentials and signing identity.
 # - `release-image`: only then attest the image's build provenance, sign it
-#   (Sigstore keyless signing) and tag it with the version.
+#   (Sigstore keyless signing) and tag it with the version, and `latest` if
+#   it is the highest final release on `main` (as in proTES).
 # - `release-chart`: push the chart (the one `prepare` packaged, checked by
 #   its SHA-256) to `oci://ghcr.io/<owner>/charts`, attest and sign it there
 #   and as a file (Sigstore bundle `<chart>.tgz.sigstore.json`).
@@ -38,7 +39,9 @@
 # the tag exists already. The tag is the only source of the version: it is
 # passed to the image build (the Docker build gets no Git metadata) and set
 # as the chart's `version` and `appVersion` (the chart's default image
-# tag). Nothing is tagged `latest`. Release commits are commits of `dev`
+# tag). `latest` moves to the highest final release (`X.Y.Z`, no
+# pre-release) among the tags on `main`; pre-releases never move it.
+# Release commits are commits of `dev`
 # (the default branch) that a maintainer fast-forwarded `main` to before
 # tagging. See "Versioning and releases" in `docs/development.md`.
 
@@ -348,6 +351,15 @@ jobs:
       VERSION: ${{ needs.prepare.outputs.version }}
       DIGEST: ${{ needs.push.outputs.digest }}
     steps:
+      # The commit checked by `prepare`, with all tags and `main`, to decide
+      # whether this is the highest release (release tags can't be moved:
+      # tag ruleset)
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.prepare.outputs.sha }}
+          fetch-depth: 0
       - name: Check image digest
         run: |
           if [[ ! "${DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
@@ -393,17 +405,69 @@ jobs:
       # The signature covers the digest, and so every tag of it
       - name: Sign image
         run: cosign sign --yes "${IMAGE_NAME}@${DIGEST}"
-      # The version tag points to the checked, scanned and signed digest
-      - name: Tag image
+      # Whether `latest` moves to this release, as in proTES: only for a
+      # final release (`X.Y.Z`; pre-releases never move it, although all
+      # releases before 1.0 are GitHub pre-releases) that is the highest
+      # final release among the version tags on `main` (so that stray tags
+      # are ignored; the release's own tag is one of them, as `prepare`
+      # checked). Decided last, from freshly fetched tags (the repository is
+      # public, so no credentials are needed), so that neither a re-run of
+      # an older release nor a concurrent release moves `latest` back; fails
+      # if the tags can't be fetched, so that `latest` isn't skipped
+      # unnoticed
+      - name: Check whether this is the highest release
+        id: latest
         run: |
-          tag="${IMAGE_NAME}:${VERSION}"
-          docker buildx imagetools create --tag "${tag}" "${IMAGE_NAME}@${DIGEST}"
-          actual="$(docker buildx imagetools inspect "${tag}" \
-              --format '{{ json .Manifest }}' | jq -r .digest)"
-          if [[ "${actual}" != "${DIGEST}" ]]; then
-              echo "::error::${tag} points to ${actual}, expected ${DIGEST}"
-              exit 1
+          git fetch --quiet --force --tags origin \
+              "+refs/heads/main:refs/remotes/origin/main"
+          pattern='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          if [[ ! "${VERSION}" =~ ${pattern} ]]; then
+              echo "::notice::${VERSION} is a pre-release: latest stays where it is"
+              echo "latest=false" >> "${GITHUB_OUTPUT}"
+              exit 0
           fi
+          tags="$(git tag -l 'v*' --merged origin/main)"
+          keys=""
+          found=false
+          while IFS= read -r tag; do
+              if [[ "${tag#v}" =~ ${pattern} ]]; then
+                  keys+="${BASH_REMATCH[1]} ${BASH_REMATCH[2]} ${BASH_REMATCH[3]} ${tag#v}"$'\n'
+                  if [[ "${tag}" == "v${VERSION}" ]]; then
+                      found=true
+                  fi
+              fi
+          done <<< "${tags}"
+          if [[ "${found}" != true ]]; then
+              echo "::notice::v${VERSION} is not on main: latest stays where it is"
+              echo "latest=false" >> "${GITHUB_OUTPUT}"
+              exit 0
+          fi
+          highest="$(sort -k1,1n -k2,2n -k3,3n <<< "${keys}" | tail -n 1 | cut -d ' ' -f 4)"
+          if [[ "${highest}" == "${VERSION}" ]]; then
+              echo "latest=true" >> "${GITHUB_OUTPUT}"
+          else
+              echo "::notice::${highest} is a higher release: latest stays where it is"
+              echo "latest=false" >> "${GITHUB_OUTPUT}"
+          fi
+      # The version tag (and `latest`) point to the checked, scanned and
+      # signed digest
+      - name: Tag image
+        env:
+          LATEST: ${{ steps.latest.outputs.latest }}
+        run: |
+          tags=("${IMAGE_NAME}:${VERSION}")
+          if [[ "${LATEST}" == "true" ]]; then
+              tags+=("${IMAGE_NAME}:latest")
+          fi
+          for tag in "${tags[@]}"; do
+              docker buildx imagetools create --tag "${tag}" "${IMAGE_NAME}@${DIGEST}"
+              actual="$(docker buildx imagetools inspect "${tag}" \
+                  --format '{{ json .Manifest }}' | jq -r .digest)"
+              if [[ "${actual}" != "${DIGEST}" ]]; then
+                  echo "::error::${tag} points to ${actual}, expected ${DIGEST}"
+                  exit 1
+              fi
+          done
 
   # Pushes the chart that `prepare` packaged to the OCI registry
   # `ghcr.io/<owner>/charts` (`elixir-cloud-aai` upstream, the fork's owner
