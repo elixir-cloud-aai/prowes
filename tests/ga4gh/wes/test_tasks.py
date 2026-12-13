@@ -452,18 +452,60 @@ def test_list_tasks_stored_pages(
     mongodb: MongoClient[dict[str, Any]],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Stored task logs are paged; tokens are positions; the last has none."""
+    """Stored task logs are paged; tokens are prefixed positions; the last has none."""
     _insert(mongodb, wes_version="1.0")
     _never_sent(monkeypatch)
     first = _tasks(foca_client, "page_size=2").json()
-    assert first == {"task_logs": STORED_TASKS[:2], "next_page_token": "2"}
-    second = _tasks(foca_client, "page_size=2&page_token=2").json()
+    assert first == {"task_logs": STORED_TASKS[:2], "next_page_token": "stored:2"}
+    second = _tasks(foca_client, "page_size=2&page_token=stored:2").json()
     assert second == {"task_logs": STORED_TASKS[2:], "next_page_token": ""}
-    beyond = _tasks(foca_client, "page_token=7").json()
+    beyond = _tasks(foca_client, "page_token=stored:7").json()
     assert beyond == {"task_logs": [], "next_page_token": ""}
 
 
-@pytest.mark.parametrize("page_token", ["zzz", "-1", "1.0", "%EF%BC%91", "1234567890"])
+def test_list_tasks_stored_token_not_sent(
+    foca_client: Client,
+    mongodb: MongoClient[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Page tokens of stored task logs are never sent to the WES instance.
+
+    E.g., after a WES 1.1 instance answered the first page with `404`: the
+    next pages are read from the stored task logs, unsent.
+    """
+    _insert(mongodb)
+    _never_sent(monkeypatch)
+    page = _tasks(foca_client, "page_size=2&page_token=stored:2").json()
+    assert page == {"task_logs": STORED_TASKS[2:], "next_page_token": ""}
+
+
+@pytest.mark.parametrize("wes_version", ["1.0", "1.1"])
+@pytest.mark.parametrize("page_token", ["2", "remote%20token"])
+def test_list_tasks_stored_remote_token(
+    foca_client: Client,
+    mongodb: MongoClient[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    wes_version: str,
+    page_token: str,
+) -> None:
+    """Page tokens of a WES instance that reach the stored task logs get `400`.
+
+    E.g., the WES instance served the first pages, but no longer serves
+    tasks (`404`): paging restarts from the stored task logs.
+    """
+    _insert(mongodb, wes_version=wes_version)
+    _answer(monkeypatch, 404, b"not found")
+    response = _tasks(foca_client, f"page_token={page_token}")
+    assert response.status_code == 400
+    [error] = response.json()["errors"]
+    assert error["parameter"] == "page_token"
+    assert "restart" in error["detail"]
+
+
+@pytest.mark.parametrize(
+    "page_token",
+    ["stored:zzz", "stored:-1", "stored:1.0", "stored:%EF%BC%91", "stored:1234567890"],
+)
 def test_list_tasks_stored_invalid_page_token(
     foca_client: Client,
     mongodb: MongoClient[dict[str, Any]],

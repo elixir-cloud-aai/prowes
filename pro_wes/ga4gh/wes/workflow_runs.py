@@ -340,16 +340,35 @@ STORED_TASK_LOGS: TypeAdapter[list[TaskLog | Log] | None] = TypeAdapter(
 )
 """Task logs as stored with runs (`run_log.task_logs`)."""
 
+STORED_PAGE_TOKEN_PREFIX = "stored:"
+"""Prefix of the page tokens of stored task logs, so that they never collide
+with page tokens of WES instances (never sent to them)."""
+
 # Largest position of a task that page tokens of stored task logs hold
 # (digits), far below the limit of `int()`
 MAX_TASK_PAGE_TOKEN_DIGITS = 9
+
+
+def _invalid_task_page_token(detail: str) -> InvalidFieldsProblem:
+    """Create the error of a page token that the stored task logs can't use.
+
+    Args:
+        detail: What is wrong with the page token; the token is not echoed.
+
+    Returns:
+        The error (`400`).
+    """
+    return InvalidFieldsProblem(
+        [FieldError(detail=detail, code="invalid-value", parameter="page_token")]
+    )
 
 
 def _task_page_start(page_token: str) -> int:
     """Get the position of the first task of a page of stored task logs.
 
     Page tokens of stored task logs are the position of the first task of
-    the page (`next_page_token` of `GET /runs/{run_id}/tasks`).
+    the page, with the prefix `STORED_PAGE_TOKEN_PREFIX` (`next_page_token`
+    of `GET /runs/{run_id}/tasks`).
 
     Args:
         page_token: Page token of the request; empty for the first page.
@@ -358,29 +377,29 @@ def _task_page_start(page_token: str) -> int:
         Position of the first task of the page.
 
     Raises:
-        foca.errors.InvalidFieldsProblem: The page token is malformed
-            (`400`); the token is not echoed.
+        foca.errors.InvalidFieldsProblem: The page token is malformed, or is
+            one of a WES instance (e.g., it served the first pages, but no
+            longer serves tasks): paging restarts (`400`); the token is not
+            echoed.
     """
     if page_token == "":
         return 0
-    if (
-        not page_token.isascii()
-        or not page_token.isdigit()
-        or len(page_token) > MAX_TASK_PAGE_TOKEN_DIGITS
-    ):
-        raise InvalidFieldsProblem(
-            [
-                FieldError(
-                    detail=(
-                        "Must be a next_page_token returned by"
-                        " GET /runs/{run_id}/tasks."
-                    ),
-                    code="invalid-value",
-                    parameter="page_token",
-                )
-            ]
+    if not page_token.startswith(STORED_PAGE_TOKEN_PREFIX):
+        raise _invalid_task_page_token(
+            "The tasks are now read from the stored task logs, which page"
+            " tokens of the WES instance don't apply to: paging restarted,"
+            " request the first page again (without page_token)."
         )
-    return int(page_token)
+    position = page_token.removeprefix(STORED_PAGE_TOKEN_PREFIX)
+    if (
+        not position.isascii()
+        or not position.isdigit()
+        or len(position) > MAX_TASK_PAGE_TOKEN_DIGITS
+    ):
+        raise _invalid_task_page_token(
+            "Must be a next_page_token returned by GET /runs/{run_id}/tasks."
+        )
+    return int(position)
 
 
 def _as_sent(task_log: TaskLog) -> dict[str, Any]:
@@ -1086,7 +1105,9 @@ class WorkflowRuns:
         are. Runs of WES instances of WES 1.0, or that the WES instance
         doesn't serve tasks for, are answered from the stored task logs
         (cf. `_stored_tasks()`), with page tokens of proWES (the position of
-        the first task of the next page).
+        the first task of the next page, prefixed with
+        `STORED_PAGE_TOKEN_PREFIX`), which are never sent to the WES
+        instance.
 
         Args:
             run_id: Workflow run identifier.
@@ -1102,7 +1123,8 @@ class WorkflowRuns:
             pro_wes.exceptions.RunNotFound: The requested workflow run is not
                 available.
             foca.errors.InvalidFieldsProblem: The page size is out of bounds
-                (cf. `GET /runs`), or a page token of proWES is malformed
+                (cf. `GET /runs`), a page token of proWES is malformed, or
+                one of the WES instance reached the stored task logs
                 (`400`).
             pro_wes.exceptions.BadRequest: The WES instance answered with
                 `400`; `401` likewise (`Unauthorized`).
@@ -1117,7 +1139,8 @@ class WorkflowRuns:
         page_size = self._page_size(kwargs)
         page_token: str = kwargs.get("page_token", "")
         remote = self._remote_tasks(document)
-        if remote is not None:
+        # page tokens of the stored task logs are never sent
+        if remote is not None and not page_token.startswith(STORED_PAGE_TOKEN_PREFIX):
             wes_client, remote_run_id = remote
             response = self._ask_remote(
                 run_id,
@@ -1151,7 +1174,9 @@ class WorkflowRuns:
         end = start + len(page)
         return {
             "task_logs": page,
-            "next_page_token": str(end) if end < len(tasks) else "",
+            "next_page_token": (
+                f"{STORED_PAGE_TOKEN_PREFIX}{end}" if end < len(tasks) else ""
+            ),
         }
 
     def get_task(

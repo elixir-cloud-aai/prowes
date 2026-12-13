@@ -220,8 +220,14 @@ tracking](operations.md#run-tracking)):
 Stored task logs keep the identifiers of the WES instance (`TaskLog`);
 those without (`Log`, e.g., of WES 1.0) get their position in `task_logs`
 as identifier, from `"0"`, and that as name if they have none. They are
-paged with page tokens of proWES: the position of the first task of the next
-page (e.g., `"5"`); other page tokens get `400 Bad Request`. Runs get their
+paged with page tokens of proWES: `stored:` and the position of the first
+task of the next page (e.g., `"stored:5"`). The prefix tells them apart from
+page tokens of WES instances: proWES never sends them to the WES instance,
+and reads the page from the stored task logs. A page token of the WES
+instance that reaches the stored task logs (e.g., the WES instance served
+the first pages, but now answers `404`) gets `400 Bad Request` saying that
+paging restarted: request the first page again, without `page_token`.
+Malformed page tokens get `400 Bad Request` too. Runs get their
 task logs once the worker has read the run log of the WES instance, when it
 starts tracking the run and once the run has finished; a run that is still
 running may list no tasks or not all of them yet.

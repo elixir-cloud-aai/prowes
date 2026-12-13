@@ -194,8 +194,8 @@ check GET /runs/unknwn/status 404 '.status == 404'
 # with their positions as identifiers, paged by proWES; run logs of WES 1.0
 # have no task list URL
 check GET "/runs/${id}/tasks?page_size=2" 200 \
-  '[.task_logs[].id] == ["0", "1"] and .task_logs[1].name == "align" and .next_page_token == "2"'
-check GET "/runs/${id}/tasks?page_size=2&page_token=2" 200 \
+  '[.task_logs[].id] == ["0", "1"] and .task_logs[1].name == "align" and .next_page_token == "stored:2"'
+check GET "/runs/${id}/tasks?page_size=2&page_token=stored:2" 200 \
   '[.task_logs[].id] == ["2"] and .next_page_token == ""'
 check GET "/runs/${id}/tasks/1" 200 '.id == "1" and .name == "align"'
 check GET "/runs/${id}/tasks/9" 404 '.status == 404'
