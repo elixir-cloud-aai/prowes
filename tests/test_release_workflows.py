@@ -708,7 +708,7 @@ def test_chart_checked_before_release() -> None:
     assert "continue-on-error" not in check
     assert "if" not in check
     for later in (
-        "Check that the chart version isn't released yet",
+        "Check whether the chart version is released",
         "Push chart",
         "Attest chart provenance",
         "Attest chart file provenance",
@@ -716,9 +716,13 @@ def test_chart_checked_before_release() -> None:
         "Sign chart file",
     ):
         assert names.index("Check chart") < names.index(later), later
-    assert names.index("Check that the chart version isn't released yet") < (
+    assert names.index("Check whether the chart version is released") < (
         names.index("Push chart")
     )
+    assert steps["Push chart"]["env"]["PUBLISHED"] == (
+        "${{ steps.published.outputs.published }}"
+    )
+    assert steps["Check whether the chart version is released"]["id"] == "published"
     attest = steps["Attest chart provenance"]["with"]
     assert attest["subject-name"] == "${{ steps.repository.outputs.name }}/prowes"
     assert attest["subject-digest"] == "${{ steps.push.outputs.digest }}"
@@ -763,55 +767,60 @@ def test_chart_repository_runs(tmp_path: Path, owner: str, repository: str) -> N
 
 
 @pytest.mark.parametrize(
-    ("show", "releases", "passes", "message"),
+    ("show", "releases", "published", "message"),
     [
-        pytest.param("exit 0", "0", False, "published already", id="published"),
+        pytest.param("exit 0", "0", "true", "published already", id="published"),
         pytest.param(
             "echo 'Error: ghcr.io/x/charts/prowes:1.2.3: not found' >&2; exit 1",
             "3",
-            True,
+            "false",
             None,
             id="not-found",
         ),
         pytest.param(
             "echo 'Error: denied: denied' >&2; exit 1",
             "0",
-            True,
+            "false",
             "First release",
             id="first-release",
         ),
         pytest.param(
             "echo 'Error: denied: denied' >&2; exit 1",
             "1",
-            False,
+            None,
             "Cannot check",
             id="denied-after-release",
         ),
         pytest.param(
             "echo 'Error: connection refused' >&2; exit 1",
             "0",
-            False,
+            None,
             "Cannot check",
             id="other-error",
         ),
     ],
 )
 def test_chart_version_check_runs(
-    tmp_path: Path, show: str, releases: str, passes: bool, message: str | None
+    tmp_path: Path,
+    show: str,
+    releases: str,
+    published: str | None,
+    message: str | None,
 ) -> None:
-    """A chart version is pushed only if GHCR doesn't have it.
+    """Whether GHCR has the chart version decides between push and check.
 
     Args:
         tmp_path: The working directory of the step.
         show: The body of the `helm` stand-in (`helm show chart`).
         releases: The number of published GitHub releases (`gh`).
-        passes: Whether the check passes.
+        published: The expected output `published`; `None` if the step
+            fails.
         message: Text expected in the output, if any.
     """
     script = _script(
         "release.yml",
         "release-chart",
-        "Check that the chart version isn't released yet",
+        "Check whether the chart version is released",
     )
     stubs = {
         "helm": (
@@ -826,7 +835,9 @@ def test_chart_version_check_runs(
     }
     env = {"REPOSITORY": "ghcr.io/x/charts", "VERSION": "1.2.3"}
     result = _run(script, tmp_path, env, stubs)
-    assert (result.returncode == 0) == passes, result.stdout + result.stderr
+    assert (result.returncode == 0) == (published is not None), result.stdout
+    expected = "" if published is None else f"published={published}\n"
+    assert (tmp_path / "output").read_text() == expected
     if message:
         assert message in result.stdout + result.stderr
 
@@ -1164,11 +1175,76 @@ def test_chart_push_runs(
             f' || exit 99\ncat "{tmp_path / "helm-output"}"\nexit {status}'
         )
     }
-    env = {"FILE": CHART, "REPOSITORY": "ghcr.io/x/charts"}
+    env = {"FILE": CHART, "REPOSITORY": "ghcr.io/x/charts", "PUBLISHED": "false"}
     result = _run(script, tmp_path, env, stubs)
     assert (result.returncode == 0) == (digest is not None), result.stdout
     expected = "" if digest is None else f"digest={digest}\n"
     assert (tmp_path / "output").read_text() == expected
+
+
+@pytest.mark.parametrize(
+    ("content", "status", "published", "digest", "message"),
+    [
+        pytest.param(b"chart", 0, "true", DIGEST, None, id="same-chart"),
+        pytest.param(b"other", 0, "true", None, "not this run's chart", id="other"),
+        pytest.param(None, 0, "true", None, "not this run's chart", id="no-file"),
+        pytest.param(b"chart", 1, "true", None, "Error: denied", id="pull-fails"),
+        pytest.param(b"chart", 0, "", None, "Unknown publication state", id="unknown"),
+    ],
+)
+def test_published_chart_check_runs(
+    tmp_path: Path,
+    content: bytes | None,
+    status: int,
+    published: str,
+    digest: str | None,
+    message: str | None,
+) -> None:
+    """A published chart version passes only if it is this run's chart.
+
+    Then the job attests and signs it again (e.g., when re-running the
+    failed job after a later step failed), with the digest from `helm pull`;
+    nothing is pushed.
+
+    Args:
+        tmp_path: The working directory of the step.
+        content: The content of the chart that `helm pull` writes; `None`
+            for none.
+        status: The exit status of the `helm` stand-in.
+        published: The output of the check of whether the version is
+            released.
+        digest: The digest expected in the step's output; `None` to fail.
+        message: Text expected in the output, if any.
+    """
+    script = _script("release.yml", "release-chart", "Push chart")
+    pulled = tmp_path / "pulled"
+    pulled.write_bytes(content or b"")
+    write = "" if content is None else f'cp "{pulled}" "$6/{CHART}"\n'
+    reply = (
+        f'echo "Pulled: ghcr.io/x/charts/prowes:1.2.3"\necho "Digest: {DIGEST}"'
+        if status == 0
+        else 'echo "Error: denied"; exit 1'
+    )
+    stubs = {
+        "helm": (
+            '[[ "$1 $2 $3 $4 $5" == "pull oci://ghcr.io/x/charts/prowes --version '
+            f'1.2.3 -d" ]] || exit 99\n{write}{reply}'
+        )
+    }
+    env = {
+        "FILE": CHART,
+        "VERSION": "1.2.3",
+        "SHA256": hashlib.sha256(b"chart").hexdigest(),
+        "REPOSITORY": "ghcr.io/x/charts",
+        "PUBLISHED": published,
+    }
+    result = _run(script, tmp_path, env, stubs)
+    output = result.stdout + result.stderr
+    assert (result.returncode == 0) == (digest is not None), output
+    expected = "" if digest is None else f"digest={digest}\n"
+    assert (tmp_path / "output").read_text() == expected
+    if message:
+        assert message in output
 
 
 @pytest.mark.parametrize(

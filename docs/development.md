@@ -631,7 +631,7 @@ Triggered by the tag, the workflow runs these jobs:
 | `push` | Push release image | After approval: stops if the image tag `X.Y.Z` exists, builds the image, pushes it by digest (untagged, with SBOM and provenance attestations) and checks that the app reports the release version |
 | `scan` | Scan release image | Scans exactly that digest with [Trivy](https://trivy.dev/), without credentials; fails on fixable critical and high findings and on pip |
 | `release-image` | Release image | After approval: attests the build provenance of the scanned digest, signs it (Sigstore keyless signing) and tags it `X.Y.Z`, and `latest` if it is the highest final release on `main` (`scripts/release_version.py`) |
-| `release-chart` | Release chart | After approval: checks that the chart artifact is the one `prepare` packaged (name and SHA-256), stops if the chart version is published, pushes it to `oci://ghcr.io/<owner>/charts/prowes`, attests and signs it there and as a file (Sigstore bundle `prowes-<chart version>.tgz.sigstore.json`) |
+| `release-chart` | Release chart | After approval: checks that the chart artifact is the one `prepare` packaged (name and SHA-256), stops if the chart version is published with another chart (a chart it pushed before, byte for byte the same, is attested and signed again), pushes it to `oci://ghcr.io/<owner>/charts/prowes`, attests and signs it there and as a file (Sigstore bundle `prowes-<chart version>.tgz.sigstore.json`) |
 | `notify` | Notify Pubgrade | Once the repository is registered at Pubgrade (see below), after approval: registers the image `X.Y.Z` there, so that deployments with a Pubgrade sidecar can follow releases |
 | `publish` | Publish release | Checks the chart again and creates the GitHub release with `publish-release`: the curated notes, then GitHub's generated notes; the chart and its Sigstore bundle attached |
 
@@ -658,9 +658,10 @@ Released images, charts and tags don't change. Re-running only the failed
 jobs reuses the digest and the chart of the earlier attempt (and scans the
 digest again if the scan failed). Re-running all jobs builds a new digest,
 which `push` refuses once the image tag `X.Y.Z` exists; `release-chart`
-refuses a chart version that is published already, also on a re-run after
-a later step of that job failed; `prepare` refuses a tag whose GitHub
-release is published. In these cases, and whenever a check fails after the
+refuses a chart version that is published already with another chart (a
+re-run of the failed job after a later step of it failed finds its own
+chart and continues); `prepare` refuses a tag whose GitHub release is
+published. In these cases, and whenever a check fails after the
 tag was pushed (the workflow checks the tagged commit, so it fails again on
 re-runs), release a new patch version, with its own release-prep pull
 request. Digests of runs that fail before `release-image` (also in the

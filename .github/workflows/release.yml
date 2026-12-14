@@ -34,8 +34,9 @@
 # `DOCKERHUB_TOKEN`). Released images and charts don't change: re-running
 # all jobs builds a new digest, but `push` stops before building if the
 # version tag of the image exists, and `release-chart` stops if the chart
-# version is published; re-running failed jobs reuses the digest and the
-# chart of the earlier attempt. `prepare` fails if a published release of
+# version is published with another chart; re-running failed jobs reuses
+# the digest and the chart of the earlier attempt (`release-chart` attests
+# and signs a chart it pushed before). `prepare` fails if a published release of
 # the tag exists already. The tag is the only source of the version: it is
 # passed to the image build (the Docker build gets no Git metadata) and set
 # as the chart's `version` and `appVersion` (the chart's default image
@@ -466,47 +467,75 @@ jobs:
           TOKEN: ${{ github.token }}
         run: |
           helm registry login ghcr.io --username "${ACTOR}" --password-stdin <<< "${TOKEN}"
-      # Published charts are never overwritten: continue only if GHCR
-      # reports the version as not found, or, before the first published
-      # release (the package doesn't exist yet), denies access to it; fail on
-      # any other error (as foca-common's release in FOCA). The matching of
-      # Helm's error messages is best-effort: if they change, the check fails
-      # closed. If the chart of this version is published already (e.g., a
-      # re-run after a later step of this job failed), release a new version
-      - name: Check that the chart version isn't released yet
+      # Published charts are never overwritten. Continue if GHCR reports the
+      # version as not found, or, before the first published release (the
+      # package doesn't exist yet), denies access to it (`published=false`);
+      # fail on any other error (as foca-common's release in FOCA). The
+      # matching of Helm's error messages is best-effort: if they change,
+      # the check fails closed. If the version is published already
+      # (`published=true`, e.g., when re-running the failed job after a later
+      # step of it failed), the next step checks that it is this run's chart
+      - name: Check whether the chart version is released
+        id: published
         env:
           REPOSITORY: ${{ steps.repository.outputs.name }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           if output="$(helm show chart "oci://${REPOSITORY}/prowes" --version "${VERSION}" 2>&1)"; then
-              echo "::error::Chart prowes ${VERSION} is published already; release a new version instead"
-              exit 1
+              echo "::notice::Chart prowes ${VERSION} is published already: checking that it is this run's chart"
+              echo "published=true" >> "${GITHUB_OUTPUT}"
+              exit 0
           fi
           echo "${output}"
           if grep -q ': not found' <<< "${output}"; then
+              echo "published=false" >> "${GITHUB_OUTPUT}"
               exit 0
           fi
           published="$(gh release list --exclude-drafts --limit 1 --json tagName --jq length)"
           if [[ "${published}" == 0 ]] && grep -qi 'denied' <<< "${output}"; then
               echo "First release: the package does not exist yet"
+              echo "published=false" >> "${GITHUB_OUTPUT}"
               exit 0
           fi
           echo "::error::Cannot check whether chart prowes ${VERSION} is published"
           exit 1
+      # Pushes the chart, or, if its version is published already, pulls it
+      # and continues only if it is byte for byte this run's chart (the
+      # SHA-256 of `prepare`), so that re-running the failed job attests and
+      # signs it; another chart of that version (e.g., when re-running all
+      # jobs, which packages the chart anew) fails the step: release a new
+      # version instead. Either way the digest comes from Helm's output
       - name: Push chart
         id: push
         env:
           REPOSITORY: ${{ steps.repository.outputs.name }}
+          PUBLISHED: ${{ steps.published.outputs.published }}
         run: |
-          if ! output="$(helm push "dist/${FILE}" "oci://${REPOSITORY}" 2>&1)"; then
+          if [[ "${PUBLISHED}" == "true" ]]; then
+              pulled="$(mktemp -d)"
+              if ! output="$(helm pull "oci://${REPOSITORY}/prowes" --version "${VERSION}" -d "${pulled}" 2>&1)"; then
+                  echo "${output}"
+                  exit 1
+              fi
               echo "${output}"
+              if ! echo "${SHA256}  ${pulled}/${FILE}" | sha256sum --check --strict --quiet; then
+                  echo "::error::Chart prowes ${VERSION} is published already, but is not this run's chart; release a new version instead"
+                  exit 1
+              fi
+          elif [[ "${PUBLISHED}" == "false" ]]; then
+              if ! output="$(helm push "dist/${FILE}" "oci://${REPOSITORY}" 2>&1)"; then
+                  echo "${output}"
+                  exit 1
+              fi
+              echo "${output}"
+          else
+              echo "::error::Unknown publication state '${PUBLISHED}' of chart prowes ${VERSION}"
               exit 1
           fi
-          echo "${output}"
           digest="$(sed -n 's/^Digest: \(sha256:[0-9a-f]\{64\}\)$/\1/p' <<< "${output}")"
           if [[ -z "${digest}" ]]; then
-              echo "::error::Could not find the digest of the pushed chart"
+              echo "::error::Could not find the digest of the chart"
               exit 1
           fi
           echo "digest=${digest}" >> "${GITHUB_OUTPUT}"
