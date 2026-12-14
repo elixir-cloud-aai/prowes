@@ -22,7 +22,9 @@ annotations on standard error, if:
 - `uv.lock`, from which the image is installed, is missing or has a package
   whose `source` is not PyPI (`registry`), e.g., `git`, `url`, `path`,
   `directory`, `editable` or another registry; only the project itself (by
-  its name, as `editable` or `virtual` source `.`) is exempt;
+  its name, as `editable` or `virtual` source `.`) is exempt; or has a
+  package from PyPI, also one that `pyproject.toml` doesn't name, locked
+  at a pre-release, development or local version (e.g., `1.0rc1`);
 - an image of FOCA in the `Dockerfile` (`elixircloud/foca`, as the base
   image of any stage, or in `--from=`) has no release tag
   (`<X.Y.Z>-py<X.Y>`, e.g., a dated development image); images named via
@@ -67,6 +69,10 @@ PRE_RELEASE = re.compile(
 # A local version label (PEP 440) in a version specifier, e.g.,
 # `0.17.0+gabc1234`
 LOCAL_VERSION = re.compile(r"[0-9]\+[A-Za-z0-9]")
+# A release version (PEP 440, normalized as in `uv.lock`): an optional
+# epoch, the release number and an optional post-release, but no
+# pre-release, development or local part
+LOCKED_RELEASE = re.compile(r"(?:[0-9]+!)?[0-9]+(?:\.[0-9]+)*(?:\.post[0-9]+)?")
 # An image of FOCA, with its tag if it has one: a base image (`FROM`, in any
 # stage, also with options such as `--platform=...`) or an image that files
 # are copied or mounted from (`--from=`, `from=`), also with a registry or a
@@ -332,15 +338,15 @@ def _uv_pins(uv: dict[str, Any]) -> list[str]:
 
 
 def _lock_pins(root: Path, project: str) -> list[str]:
-    """Find packages of `uv.lock` that don't come from PyPI.
+    """Find packages of `uv.lock` that don't come from PyPI, or not as releases.
 
     Args:
         root: Root directory of the repository.
         project: The name of the project, whose own package (`.`) is exempt.
 
     Returns:
-        A description of each package from elsewhere, or of why the lock
-        can't be checked.
+        A description of each package from elsewhere or locked at another
+        version than a release, or of why the lock can't be checked.
     """
     path = root / "uv.lock"
     if not path.is_file():
@@ -370,6 +376,13 @@ def _lock_pins(root: Path, project: str) -> list[str]:
         ):
             continue
         if set(source) == {"registry"} and _is_pypi(source["registry"]):
+            version = package.get("version")
+            if not (isinstance(version, str) and LOCKED_RELEASE.fullmatch(version)):
+                pins.append(
+                    f"uv.lock: '{package.get('name', '(no name)')}' "
+                    f"{version or '(no version)'} from PyPI is not a release "
+                    "(a pre-release, development or local version)"
+                )
             continue
         origin = " ".join(map(str, next(iter(source.items()), ("no source",))))
         pins.append(

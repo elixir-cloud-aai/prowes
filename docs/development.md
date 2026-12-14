@@ -768,8 +768,9 @@ package index allowed): a source of `[tool.uv.sources]` (`git`, `url`,
 `path`, `workspace`, or an `index` other than PyPI), a package index other
 than PyPI (`[[tool.uv.index]]`, `index-url`, `extra-index-url`,
 `find-links`), or a package of `uv.lock` (from which the image is
-installed; it must exist) whose source is not PyPI, the app itself excepted
-(`scripts/check_release_pins.py`, tested in
+installed; it must exist) whose source is not PyPI, the app itself excepted,
+or that is locked at a pre-release, development or local version (also a
+dependency of a dependency) (`scripts/check_release_pins.py`, tested in
 `tests/test_check_release_pins.py`). So replace them by the released
 versions before tagging (a FOCA commit is reported twice, in
 `pyproject.toml` and in `uv.lock`). This applies to pre-releases of the

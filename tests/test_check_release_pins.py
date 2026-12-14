@@ -880,6 +880,49 @@ def test_lock_project(tmp_path: Path, project: str, errors: list[str]) -> None:
     assert check_release_pins.find_dev_pins(root) == errors
 
 
+@pytest.mark.parametrize(
+    ("version", "passes"),
+    [
+        ("1.0", True),
+        ("1.2.3", True),
+        ("2024.1.1", True),
+        ("1.0.post1", True),
+        ("1!2.0", True),
+        ("1.0rc1", False),
+        ("1.0a1", False),
+        ("1.0b2", False),
+        ("1.0.dev0", False),
+        ("1.0.post1.dev0", False),
+        ("1.0+local", False),
+        (None, False),
+    ],
+)
+def test_lock_versions(tmp_path: Path, version: str | None, passes: bool) -> None:
+    """Packages from PyPI must be locked at releases, also transitive ones.
+
+    `uv.lock` holds normalized versions (PEP 440), so a pre-release,
+    development or local version of any package, not only of one that
+    `pyproject.toml` names, is reported.
+
+    Args:
+        tmp_path: Directory of the repository.
+        version: The locked version of package `x` from PyPI; none if `None`.
+        passes: Whether the check passes.
+    """
+    keys = "" if version is None else f'version = "{version}"\n'
+    package = f'[[package]]\nname = "x"\n{keys}source = {{ registry = "{PYPI}" }}\n'
+    root = _write(tmp_path, uv_lock=f"{UV_LOCK}\n{package}")
+    expected = (
+        []
+        if passes
+        else [
+            f"uv.lock: 'x' {version or '(no version)'} from PyPI is not a release "
+            "(a pre-release, development or local version)"
+        ]
+    )
+    assert check_release_pins.find_dev_pins(root) == expected
+
+
 def test_lock_pypi_trailing_slash(tmp_path: Path) -> None:
     """PyPI with a trailing slash is PyPI."""
     lock = UV_LOCK.replace(f'"{PYPI}"', f'"{PYPI}/"')
