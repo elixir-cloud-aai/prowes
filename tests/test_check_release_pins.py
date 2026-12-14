@@ -923,6 +923,26 @@ def test_lock_versions(tmp_path: Path, version: str | None, passes: bool) -> Non
     assert check_release_pins.find_dev_pins(root) == expected
 
 
+def test_lock_versions_other_sources(tmp_path: Path) -> None:
+    """Only packages from PyPI are checked for their version.
+
+    The project itself (often at a pre-release when released) stays exempt,
+    and a package from elsewhere is reported once, for its source.
+    """
+    lock = UV_LOCK.replace(
+        'name = "app"\nsource', 'name = "app"\nversion = "1.0rc1"\nsource'
+    )
+    assert lock != UV_LOCK
+    package = (
+        '[[package]]\nname = "x"\nversion = "1.0rc1"\n'
+        'source = { git = "https://example.org/x?rev=a#a" }\n'
+    )
+    root = _write(tmp_path, uv_lock=f"{lock}\n{package}")
+    assert check_release_pins.find_dev_pins(root) == [
+        "uv.lock: 'x' 1.0rc1 comes from git https://example.org/x?rev=a#a"
+    ]
+
+
 def test_lock_pypi_trailing_slash(tmp_path: Path) -> None:
     """PyPI with a trailing slash is PyPI."""
     lock = UV_LOCK.replace(f'"{PYPI}"', f'"{PYPI}/"')

@@ -36,8 +36,8 @@
 # version tag of the image exists, and `release-chart` stops if the chart
 # version is published with another chart; re-running failed jobs reuses
 # the digest and the chart of the earlier attempt (`release-chart` attests
-# and signs a chart it pushed before). `prepare` fails if a published release of
-# the tag exists already. The tag is the only source of the version: it is
+# and signs a chart it pushed before). `prepare` fails if a published
+# release of the tag exists already. The tag is the only source of the version: it is
 # passed to the image build (the Docker build gets no Git metadata) and set
 # as the chart's `version` and `appVersion` (the chart's default image
 # tag). `latest` moves to the highest final release (`X.Y.Z`, no
@@ -471,10 +471,9 @@ jobs:
       # version as not found, or, before the first published release (the
       # package doesn't exist yet: `publish` needs this job, so a release
       # published by this workflow means the package exists), denies access
-      # to it (`published=false`);
-      # fail on any other error (as foca-common's release in FOCA). The
-      # matching of Helm's error messages is best-effort: if they change,
-      # the check fails closed. If the version is published already
+      # to it (`published=false`); fail on any other error (as foca-common's
+      # release in FOCA). The matching of Helm's error messages is
+      # best-effort: if they change, the check fails closed. If the version is published already
       # (`published=true`, e.g., when re-running the failed job after a later
       # step of it failed), the next step checks that it is this run's chart
       - name: Check whether the chart version is released

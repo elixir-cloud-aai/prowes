@@ -660,8 +660,8 @@ digest again if the scan failed). Re-running all jobs builds a new digest,
 which `push` refuses once the image tag `X.Y.Z` exists; `release-chart`
 refuses a chart version that is published already with another chart (a
 re-run of the failed job after a later step of it failed finds its own
-chart and continues); `prepare` refuses a tag whose GitHub release is
-published. In these cases, and whenever a check fails after the
+chart and continues; a re-run of all jobs is stopped earlier, by
+`push`); `prepare` refuses a tag whose GitHub release is published. In these cases, and whenever a check fails after the
 tag was pushed (the workflow checks the tagged commit, so it fails again on
 re-runs), release a new patch version, with its own release-prep pull
 request. Digests of runs that fail before `release-image` (also in the

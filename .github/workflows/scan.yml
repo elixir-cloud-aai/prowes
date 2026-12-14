@@ -13,8 +13,9 @@
 # shared action `elixir-cloud-aai/.github/actions/scan-image`) and
 # `.trivyignore.yaml` as on the default branch (`dev`), and file their
 # findings under it, so findings accepted on `dev` after a release apply to
-# the released image too; manual runs check out the default branch too. The image is public, so no Docker Hub secrets are
-# needed; its organization is the repository variable `DOCKERHUB_ORG` (by
+# the released image too. Manual runs check out the default branch as
+# well. The image is public, so no Docker Hub secrets are needed; its
+# organization is the repository variable `DOCKERHUB_ORG` (by
 # default `elixircloud`, as in `ci.yml` and `release.yml`; forks set it to
 # the organization they publish to, and forks without it scan nothing).
 
