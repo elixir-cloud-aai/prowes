@@ -469,7 +469,9 @@ jobs:
           helm registry login ghcr.io --username "${ACTOR}" --password-stdin <<< "${TOKEN}"
       # Published charts are never overwritten. Continue if GHCR reports the
       # version as not found, or, before the first published release (the
-      # package doesn't exist yet), denies access to it (`published=false`);
+      # package doesn't exist yet: `publish` needs this job, so a release
+      # published by this workflow means the package exists), denies access
+      # to it (`published=false`);
       # fail on any other error (as foca-common's release in FOCA). The
       # matching of Helm's error messages is best-effort: if they change,
       # the check fails closed. If the version is published already
@@ -555,7 +557,11 @@ jobs:
           push-to-registry: true
           # No artifact metadata storage record (needs another permission)
           create-storage-record: false
-      # For the file attached to the GitHub release (stored by GitHub)
+      # For the file attached to the GitHub release: stored by GitHub as an
+      # artifact attestation (`attestations: write`), which `gh attestation
+      # verify` finds by the file's digest; the storage record is only for
+      # artifacts pushed to a registry (`push-to-registry`), so it is off as
+      # in the steps above
       - name: Attest chart file provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
