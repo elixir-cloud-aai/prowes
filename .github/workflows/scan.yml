@@ -13,7 +13,7 @@
 # shared action `elixir-cloud-aai/.github/actions/scan-image`) and
 # `.trivyignore.yaml` as on the default branch (`dev`), and file their
 # findings under it, so findings accepted on `dev` after a release apply to
-# the released image too. The image is public, so no Docker Hub secrets are
+# the released image too; manual runs check out the default branch too. The image is public, so no Docker Hub secrets are
 # needed; its organization is the repository variable `DOCKERHUB_ORG` (by
 # default `elixircloud`, as in `ci.yml` and `release.yml`; forks set it to
 # the organization they publish to, and forks without it scan nothing).
@@ -49,11 +49,18 @@ jobs:
       contents: read
       security-events: write # upload SARIF to code scanning
     steps:
-      # For `.trivyignore.yaml` and `scripts/release_version.py`
+      # For `.trivyignore.yaml` and `scripts/release_version.py`, always of
+      # the default branch: a manual run (`workflow_dispatch`) would check
+      # out the branch it was started on, whose script would run, and whose
+      # accepted findings would apply, next to the token that uploads to
+      # code scanning. Should an event carry no repository, the empty ref
+      # checks out the run's own ref, which for scheduled runs is the
+      # default branch as well
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ github.event.repository.default_branch }}
       # For `scripts/release_version.py` (standard library only); the
       # Python version of `ci.yml`
       - name: Set up Python

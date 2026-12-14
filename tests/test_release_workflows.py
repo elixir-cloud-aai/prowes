@@ -921,6 +921,28 @@ def test_scheduled_scan_waits_for_release() -> None:
     )
 
 
+def test_scheduled_scan_checks_out_default_branch() -> None:
+    """The weekly scan runs only code of the default branch, also when run by hand.
+
+    A manual run (`workflow_dispatch`) checks out the ref it was started
+    on, so the checkout names the default branch: `scripts/release_version.py`
+    and `.trivyignore.yaml` of another branch never run or apply next to the
+    token with `security-events: write`. Should an event carry no
+    repository, the empty ref checks out the run's own ref, which for
+    scheduled runs is the default branch as well.
+    """
+    workflow = _load(WORKFLOWS / "scan.yml")
+    job = workflow["jobs"]["scan"]
+    (checkout,) = _uses(job, "actions/checkout")
+    assert checkout["with"] == {
+        "persist-credentials": False,
+        "ref": "${{ github.event.repository.default_branch }}",
+    }
+    assert next(iter(_steps(job))) == checkout["name"]
+    # `on:` is parsed as `True` by YAML 1.1
+    assert set(workflow[True]) == {"schedule", "workflow_dispatch"}
+
+
 def test_release_upstream_or_own_organization() -> None:
     """Releases run only upstream or in forks with their own `DOCKERHUB_ORG`.
 
