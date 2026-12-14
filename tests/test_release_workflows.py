@@ -1006,6 +1006,11 @@ def test_verification_commands() -> None:
     assert text.count("--source-ref refs/tags/vX.Y.Z") == 3
     assert "prowes/.github/workflows/ci.yml@refs/heads/dev" in text
     assert "--source-ref refs/heads/dev" in text
+    # Pre-releases: the tag is the PEP 440 form, the chart the SemVer form
+    assert (
+        "gh release download vX.Y.ZrcN --repo elixir-cloud-aai/prowes "
+        "--pattern 'prowes-X.Y.Z-rcN.tgz*'"
+    ) in text.replace(" \\ ", " ")
 
 
 def test_python_of_image() -> None:

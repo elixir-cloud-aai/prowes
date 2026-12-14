@@ -242,6 +242,17 @@ cosign verify-blob prowes-X.Y.Z.tgz \
     --certificate-identity https://github.com/elixir-cloud-aai/prowes/.github/workflows/release.yml@refs/tags/vX.Y.Z
 ```
 
+For pre-releases, the release tag and the chart version differ (e.g., tag
+`vX.Y.ZrcN`, chart version `X.Y.Z-rcN`): download with
+
+```bash
+gh release download vX.Y.ZrcN --repo elixir-cloud-aai/prowes \
+    --pattern 'prowes-X.Y.Z-rcN.tgz*'
+```
+
+and use the file `prowes-X.Y.Z-rcN.tgz` (and its bundle) with the release
+tag `vX.Y.ZrcN` in `--source-ref` and `--certificate-identity` above.
+
 The scans fail on critical and high vulnerabilities that have a fix, whose
 findings are listed in the repository's code scanning alerts; the release
 workflow scans the release image again before it is published, and a weekly
