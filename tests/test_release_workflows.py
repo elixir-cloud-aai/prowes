@@ -942,7 +942,7 @@ def test_scheduled_scan_checks_out_default_branch() -> None:
     repository, the empty ref checks out the run's own ref, which for
     scheduled runs is the default branch as well.
     """
-    workflow = _load(WORKFLOWS / "scan.yml")
+    workflow: dict[Any, Any] = _load(WORKFLOWS / "scan.yml")
     job = workflow["jobs"]["scan"]
     (checkout,) = _uses(job, "actions/checkout")
     assert checkout["with"] == {
