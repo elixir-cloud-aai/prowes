@@ -933,14 +933,15 @@ def test_scheduled_scan_waits_for_release() -> None:
 
 
 def test_scheduled_scan_checks_out_default_branch() -> None:
-    """The weekly scan runs only code of the default branch, also when run by hand.
+    """The weekly scan uses the default branch's code, also when run by hand.
 
-    A manual run (`workflow_dispatch`) checks out the ref it was started
-    on, so the checkout names the default branch: `scripts/release_version.py`
-    and `.trivyignore.yaml` of another branch never run or apply next to the
-    token with `security-events: write`. Should an event carry no
-    repository, the empty ref checks out the run's own ref, which for
-    scheduled runs is the default branch as well.
+    Manual runs (`workflow_dispatch`) run only on the default branch, so
+    that their findings are filed under it, and the checkout names the
+    default branch, so that the script and accepted findings of another
+    branch aren't used by accident (no security boundary: a branch can
+    change the workflow itself). Should an event carry no repository, the
+    empty ref checks out the run's own ref, which for scheduled runs is the
+    default branch as well.
     """
     workflow: dict[Any, Any] = _load(WORKFLOWS / "scan.yml")
     job = workflow["jobs"]["scan"]
@@ -952,6 +953,11 @@ def test_scheduled_scan_checks_out_default_branch() -> None:
     assert next(iter(_steps(job))) == checkout["name"]
     # `on:` is parsed as `True` by YAML 1.1
     assert set(workflow[True]) == {"schedule", "workflow_dispatch"}
+    assert job["if"] == (
+        "(github.repository_owner == 'elixir-cloud-aai' || vars.DOCKERHUB_ORG != '')"
+        " && (github.event_name != 'workflow_dispatch'"
+        " || github.ref_name == github.event.repository.default_branch)"
+    )
 
 
 def test_release_upstream_or_own_organization() -> None:

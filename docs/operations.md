@@ -242,8 +242,8 @@ cosign verify-blob prowes-X.Y.Z.tgz \
     --certificate-identity https://github.com/elixir-cloud-aai/prowes/.github/workflows/release.yml@refs/tags/vX.Y.Z
 ```
 
-For pre-releases, the release tag and the chart version differ (e.g., tag
-`vX.Y.ZrcN`, chart version `X.Y.Z-rcN`): download with
+For pre-releases, the release tag and the chart version differ (for
+example, tag `vX.Y.ZrcN` and chart version `X.Y.Z-rcN`): download with
 
 ```bash
 gh release download vX.Y.ZrcN --repo elixir-cloud-aai/prowes \

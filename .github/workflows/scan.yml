@@ -42,19 +42,24 @@ env:
 jobs:
   scan:
     name: Scheduled scan
-    # This repository, or forks that publish their own images
-    if: github.repository_owner == 'elixir-cloud-aai' || vars.DOCKERHUB_ORG != ''
+    # This repository, or forks that publish their own images; manual runs
+    # only on the default branch, so that their findings are filed under it
+    # (code scanning takes the ref of the run), as those of scheduled runs
+    if: >-
+      (github.repository_owner == 'elixir-cloud-aai' || vars.DOCKERHUB_ORG != '')
+      && (github.event_name != 'workflow_dispatch'
+      || github.ref_name == github.event.repository.default_branch)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: read
       security-events: write # upload SARIF to code scanning
     steps:
-      # For `.trivyignore.yaml` and `scripts/release_version.py`, always of
-      # the default branch: a manual run (`workflow_dispatch`) would check
-      # out the branch it was started on, whose script would run, and whose
-      # accepted findings would apply, next to the token that uploads to
-      # code scanning. Should an event carry no repository, the empty ref
+      # For `.trivyignore.yaml` and `scripts/release_version.py`, named as
+      # those of the default branch, so that a run never uses the script or
+      # the accepted findings of another branch by accident. (No security
+      # boundary: whoever can start a run on a branch can change this
+      # workflow there.) Should an event carry no repository, the empty ref
       # checks out the run's own ref, which for scheduled runs is the
       # default branch as well
       - name: Check out repository

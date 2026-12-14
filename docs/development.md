@@ -661,10 +661,10 @@ which `push` refuses once the image tag `X.Y.Z` exists; `release-chart`
 refuses a chart version that is published already with another chart (a
 re-run of the failed job after a later step of it failed finds its own
 chart and continues; a re-run of all jobs is stopped earlier, by
-`push`); `prepare` refuses a tag whose GitHub release is published. In these cases, and whenever a check fails after the
-tag was pushed (the workflow checks the tagged commit, so it fails again on
-re-runs), release a new patch version, with its own release-prep pull
-request. Digests of runs that fail before `release-image` (also in the
+`push`); `prepare` refuses a tag whose GitHub release is published. In
+these cases, and whenever a check fails after the tag was pushed (the
+workflow checks the tagged commit, so it fails again on re-runs), release a
+new patch version, with its own release-prep pull request. Digests of runs that fail before `release-image` (also in the
 scan) stay on Docker Hub, untagged and unsigned. Images of commits on `dev`
 are published by the CI workflow (environment `dev-images`): it pushes the
 image by digest, scans it, and attests, signs and tags exactly that digest
@@ -740,9 +740,12 @@ once a fix is released. The scans of CI and of the release also fail if the
 image contains pip. The release workflow runs only in this repository and
 in forks that set `DOCKERHUB_ORG` (see [Settings and
 forks](#settings-and-forks)). The weekly scan also uploads a full report,
-findings without a fix included, as the workflow artifact `trivy-report-release-image` of each run
-(`trivy-report.json` and `trivy-report.txt`, a table; Actions tab, workflow
-"Scan"); it is not uploaded to code scanning. Accepted findings are left out
+findings without a fix included, as the workflow artifact
+`trivy-report-release-image` of each run (`trivy-report.json` and
+`trivy-report.txt`, a table; Actions tab, workflow "Scan"); it is not
+uploaded to code scanning. It can also be started by hand (Actions tab,
+workflow "Scan", on `dev`; runs on other branches are skipped), and uses
+`.trivyignore.yaml` and the scripts of `dev` either way. Accepted findings are left out
 of all results. To accept a finding (e.g., if it doesn't affect the app),
 add it to `.trivyignore.yaml` with the affected package versions (`purls`),
 the reason (`statement`) and an expiry date (`expired_at`), after which the
@@ -774,7 +777,9 @@ or that is locked at a pre-release, development or local version (also a
 dependency of a dependency) (`scripts/check_release_pins.py`, tested in
 `tests/test_check_release_pins.py`). So replace them by the released
 versions before tagging (a FOCA commit is reported twice, in
-`pyproject.toml` and in `uv.lock`). This applies to pre-releases of the
+`pyproject.toml` and in `uv.lock`); a dependency of a dependency locked at
+a pre-release is re-locked with `uv lock --upgrade-package <name>`, or
+excluded by a constraint (`constraint-dependencies` of `[tool.uv]`). This applies to pre-releases of the
 app, too: they are built on FOCA releases.
 
 ### Settings and forks
