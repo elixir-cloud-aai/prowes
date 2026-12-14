@@ -381,18 +381,21 @@ default command (Gunicorn, see above).
 
 Images of commits on `dev` are tagged `dev` and `sha-<commit>` (the full
 commit hash), and are scanned, signed and attested (see [Verifying
-images](operations.md#verifying-images)); `latest` and tags by date
-(`YYYYMMDD`) are no longer pushed for them. `latest` keeps the last image
-pushed that way until the first release
-([#116](https://github.com/elixir-cloud-aai/prowes/issues/116)), from which
-on it points to the newest release. Deployments that pull `latest` to follow
-`dev` (e.g., releases of the legacy Helm chart, whose default was
-`elixircloud/prowes:latest`, with `imagePullPolicy: Always`) need to pull
-`dev` instead (the default of the rebuilt chart, see [Helm
-chart](#helm-chart-breaking)), or better an existing `sha-<commit>` tag,
-which never moves (commits that a newer push overtook before their image was
-published have none). The tag `dev` exists from the first commit published
-this way.
+images and charts](operations.md#verifying-images-and-charts));
+tags by date (`YYYYMMDD`) are no longer pushed, and `latest` no longer
+follows `dev`. Releases are tagged with their version (`X.Y.Z`), and
+`latest` moves to the highest final release (never to a pre-release; see
+[Versioning and releases](development.md#versioning-and-releases)); until
+this release, it keeps the last image pushed the old way. **Deployments
+that pull `latest`** (e.g., releases of the legacy Helm chart, whose
+default was `elixircloud/prowes:latest`, with `imagePullPolicy: Always`)
+get this release's image on their next restart, with the changes above:
+replace them before (see [Helm chart](#helm-chart-breaking)), and pin a
+release (`X.Y.Z`) rather than `latest`, or, to follow `dev`, `dev` (the
+default of the rebuilt chart, see [Helm chart](#helm-chart-breaking)) or
+better an existing `sha-<commit>` tag, which never moves (commits that a
+newer push overtook before their image was published have none). The tag
+`dev` exists from the first commit published this way.
 
 ### Docker Compose
 

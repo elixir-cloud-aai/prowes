@@ -9,7 +9,8 @@ FROM ghcr.io/astral-sh/uv:0.13.12@sha256:9a080616fc96583cc7014041433121eec66b0e0
 ## FOCA's image (Python 3.13, as in proTES; `requires-python` in
 ## `pyproject.toml`), with the FOCA release that `uv.lock` locks
 ## (`scripts/image_requirements.py` checks it). Pinned by digest, so that
-## rebuilds (e.g., of a release) use the same base image; Dependabot updates
+## rebuilds (e.g., of a release) use the same base image (except for the
+## system packages upgraded below while foca#850 is open); Dependabot updates
 ## the tag and digest together (`.github/dependabot.yml`). It runs as the
 ## non-root user 1000, with `/app` as working directory
 FROM elixircloud/foca:0.23.0-py3.13@sha256:a3b53a07399a1e6c8d9ea192f6b6cd6b16db18d10cf10d29aa4cd4d2faec5057 AS base
