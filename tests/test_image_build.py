@@ -346,13 +346,13 @@ def test_uv_mounted_only() -> None:
         assert commands[0] == "export UV_NO_CACHE=1 UV_PYTHON_DOWNLOADS=never"
 
 
-def test_base_stage_upgrades_openssl_glibc() -> None:
-    """All later stages get the fixed OpenSSL and glibc (see the Dockerfile).
+def test_base_stage_upgrades_os_packages() -> None:
+    """All later stages get the fixed OS packages (see the Dockerfile).
 
-    As root, from fresh package lists (a failed fetch fails the build), which
-    are removed again, without prompts; the build fails unless the fixed
-    versions (or later ones) are installed; then back to the non-root user of
-    the FOCA image.
+    OpenSSL, glibc and shadow (`login.defs`, `passwd`). As root, from fresh
+    package lists (a failed fetch fails the build), which are removed again,
+    without prompts; the build fails unless the fixed versions (or later ones)
+    are installed; then back to the non-root user of the FOCA image.
     """
     text = DOCKERFILE.read_text(encoding="utf-8")
     base_stage = text.partition(" AS base\n")[2].partition(" AS build\n")[0]
@@ -366,11 +366,15 @@ def test_base_stage_upgrades_openssl_glibc() -> None:
         "DEBIAN_FRONTEND=noninteractive",
         "apt-get install -y --no-install-recommends --only-upgrade",
         "--force-confold",
-        "libssl3t64 openssl openssl-provider-legacy libc6 libc-bin",
+        "libssl3t64 openssl openssl-provider-legacy libc6 libc-bin login.defs passwd",
         "rm -rf /var/lib/apt/lists/*",
         "&& dpkg --compare-versions \"$(dpkg-query -W -f='${Version}' libssl3t64)\""
         " ge 3.5.10-1~deb13u1",
         "&& dpkg --compare-versions \"$(dpkg-query -W -f='${Version}' libc6)\""
         " ge 2.41-12+deb13u6",
+        "&& dpkg --compare-versions \"$(dpkg-query -W -f='${Version}' login.defs)\""
+        " ge 1:4.17.5-0+deb13u1",
+        "&& dpkg --compare-versions \"$(dpkg-query -W -f='${Version}' passwd)\""
+        " ge 1:4.17.5-0+deb13u1",
     ):
         assert part in command, part
