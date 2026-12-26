@@ -368,7 +368,13 @@ mongodb:
 # Celery worker, which tracks the progress of workflow runs at the WES
 # instances: a Deployment with the app's image, config overlay, MongoDB
 # credentials, `prowes.extraEnv` and security contexts, connected to the
-# broker via `broker.existingSecret`. Required for proWES to track runs
+# broker via `broker.existingSecret`. Required for proWES to track runs.
+# Each run occupies one process of a worker until it ends, so `replicas`
+# times `--concurrency` runs are tracked at a time, for all users together;
+# further ones stay `UNKNOWN` until a process is free. Provide a process
+# for each run that you expect to be active at a time, and about 30 MiB of
+# memory for each process, plus room for large run logs (see
+# docs/operations.md, "Number of tracked runs")
 worker:
   enabled: true
   # Command of the worker's container; `--task-events` sends the events that
@@ -378,7 +384,7 @@ worker:
   - --app
   - pro_wes.celery_worker
   - worker
-  - --concurrency=2
+  - --concurrency=10
   - --task-events
   - --loglevel=INFO
   replicas: 1
@@ -391,15 +397,16 @@ worker:
   readinessProbe: {}
   livenessProbe: {}
   # Seconds that the worker gets to finish running tasks after its pod is
-  # deleted (Celery's warm shutdown), before it is killed
+  # deleted (Celery's warm shutdown), before it is killed; other workers, or
+  # the new one, go on tracking its runs after a few minutes
   terminationGracePeriodSeconds: 30
   resources:
     limits:
-      cpu: 200m
-      memory: 512Mi
+      cpu: 500m
+      memory: 1Gi
     requests:
       cpu: 100m
-      memory: 512Mi
+      memory: 1Gi
   # Size limit of the `emptyDir` at `/tmp` (the pod is evicted if it is
   # exceeded): a quantity (e.g., `64Mi`) or a number of bytes; `null` for none
   tmpSizeLimit: 64Mi
