@@ -7,6 +7,7 @@ from typing import Any
 from pymongo.collection import Collection, ReturnDocument
 
 from pro_wes.ga4gh.wes.models import STORED_CONTEXT, DbDocument, State
+from pro_wes.utils.tracking import ENDED, queued
 
 logger = logging.getLogger(__name__)
 
@@ -82,17 +83,47 @@ class DbDocumentConnector:
 
         For runs that fail in proWES (e.g., the run request can't be sent) or
         that proWES loses track of, without knowing their state at the WES
-        instance; such runs can still be canceled if they have a remote run.
+        instance; such runs can still be canceled if they have a remote run,
+        but aren't tracked any longer.
         """
-        self._set_state(state=State.SYSTEM_ERROR.value, system_error_by_prowes=True)
+        self._set_state(
+            state=State.SYSTEM_ERROR.value,
+            system_error_by_prowes=True,
+            tracking=ENDED,
+        )
 
-    def _set_state(self, *, state: str, system_error_by_prowes: bool) -> None:
+    def set_remote_run(self, run_id: str) -> DbDocument:
+        """Store the identifier of the remote run, and mark tracking as queued.
+
+        In one update, so that a worker tracks the run even if the app ends
+        before it has queued the task.
+
+        Args:
+            run_id: Identifier of the run at the WES instance.
+
+        Returns:
+            Updated document.
+
+        Raises:
+            ValueError: The updated document does not conform to the schema.
+        """
+        document = self.collection.find_one_and_update(
+            {"task_id": self.task_id},
+            {"$set": {"wes_endpoint.run_id": run_id, "tracking": queued()}},
+            return_document=ReturnDocument.AFTER,
+        )
+        return self._validated(document)
+
+    def _set_state(
+        self, *, state: str, system_error_by_prowes: bool, **fields: Any
+    ) -> None:
         """Store the run status, and whether proWES set it to `SYSTEM_ERROR`.
 
         Args:
             state: New run status; one of `pro_wes.ga4gh.wes.models.State`.
             system_error_by_prowes: Whether proWES itself set the state to
                 `SYSTEM_ERROR`.
+            **fields: Further fields to set.
         """
         self.collection.find_one_and_update(
             {"task_id": self.task_id},
@@ -100,6 +131,7 @@ class DbDocumentConnector:
                 "$set": {
                     "run_log.state": state,
                     "system_error_by_prowes": system_error_by_prowes,
+                    **fields,
                 }
             },
         )
