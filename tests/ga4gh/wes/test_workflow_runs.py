@@ -578,59 +578,30 @@ def test_post_run_incomplete_document(
 
 
 @pytest.mark.usefixtures("queued", "remote_wes")
-@pytest.mark.parametrize(
-    ("update", "detail"),
-    [
-        (
-            lambda doc: doc.model_copy(update={"wes_endpoint": None}),
-            "An unexpected error occurred.",
-        ),
-        (
-            lambda doc: doc.model_copy(
-                update={"wes_endpoint": WesEndpoint(host="https://h", base_path=None)}
-            ),
-            "An unexpected error occurred.",
-        ),
-        (
-            lambda doc: doc.model_copy(
-                update={"wes_endpoint": WesEndpoint(host="https://h", run_id=None)}
-            ),
-            "No/few requirements provided for WES endpoint.",
-        ),
-        (
-            lambda doc: doc.model_copy(
-                update={"run_log": doc.run_log.model_copy(update={"run_id": None})}
-            ),
-            "No/few unique run identifiers available.",
-        ),
-    ],
-    ids=["no endpoint", "no base path", "no remote run id", "no run id"],
-)
 def test_post_run_incomplete_update(
-    foca_client: Client,
-    monkeypatch: pytest.MonkeyPatch,
-    update: Callable[[DbDocument], DbDocument],
-    detail: str,
+    foca_client: Client, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Runs without endpoint or identifiers after forwarding fail with `500`."""
-    upsert = DbDocumentConnector.upsert_fields_in_root_object
+    """Runs without identifier after forwarding fail with `500`."""
+    store = DbDocumentConnector.set_remote_run
 
-    def _upsert(self: DbDocumentConnector, **kwargs: Any) -> DbDocument:
-        """Store the remote identifier, then drop fields of the result.
+    def _store(self: DbDocumentConnector, run_id: str) -> DbDocument:
+        """Store the remote identifier, then drop the run's own.
 
         Args:
             self: Database connector.
-            **kwargs: Arguments of `upsert_fields_in_root_object()`.
+            run_id: Identifier of the remote run.
 
         Returns:
-            The updated document, changed by `update`.
+            The updated document, without identifier of the run.
         """
-        return update(upsert(self, **kwargs))
+        document = store(self, run_id)
+        document.run_log.run_id = None
+        return document
 
-    monkeypatch.setattr(DbDocumentConnector, "upsert_fields_in_root_object", _upsert)
+    monkeypatch.setattr(DbDocumentConnector, "set_remote_run", _store)
     response = _post_run(foca_client, RUN_REQUEST)
     assert response.status_code == 500
-    assert response.json()["detail"] == detail
+    assert response.json()["detail"] == "No/few unique run identifiers available."
 
 
 @pytest.mark.usefixtures("remote_wes")
@@ -712,6 +683,7 @@ def test_runs_indexes(foca_app: App, mongodb: MongoClient[dict[str, Any]]) -> No
         "_id_": [("_id", 1)],
         "run_log.run_id_1": [("run_log.run_id", 1)],
         "user_id_1__id_-1": [("user_id", 1), ("_id", -1)],
+        "tracking.due_1": [("tracking.due", 1)],
     }
     assert indexes["run_log.run_id_1"].get("unique") is True
     assert not indexes["run_log.run_id_1"].get("sparse")

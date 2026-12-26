@@ -7,6 +7,7 @@ from typing import Any
 from pymongo.collection import Collection, ReturnDocument
 
 from pro_wes.ga4gh.wes.models import STORED_CONTEXT, DbDocument, State
+from pro_wes.utils.tracking import ENDED, TrackingTakenOver, queued
 
 logger = logging.getLogger(__name__)
 
@@ -17,16 +18,21 @@ class DbDocumentConnector:
     Args:
         collection: Database collection.
         task_id: Celery task identifier.
+        holder: Holder of the run (cf. :py:mod:`pro_wes.utils.tracking`), for
+            the task that tracks it: run states and logs are then only stored
+            as long as it holds the run. By default, they are always stored.
     """
 
     def __init__(
         self,
         collection: Collection[dict[str, Any]],
         task_id: str,
+        holder: str | None = None,
     ) -> None:
         """Class constructor."""
         self.collection: Collection[dict[str, Any]] = collection
         self.task_id: str = task_id
+        self.holder: str | None = holder
 
     def get_document(
         self,
@@ -82,28 +88,79 @@ class DbDocumentConnector:
 
         For runs that fail in proWES (e.g., the run request can't be sent) or
         that proWES loses track of, without knowing their state at the WES
-        instance; such runs can still be canceled if they have a remote run.
+        instance; such runs can still be canceled if they have a remote run,
+        but aren't tracked any longer.
         """
-        self._set_state(state=State.SYSTEM_ERROR.value, system_error_by_prowes=True)
+        self._set_state(
+            state=State.SYSTEM_ERROR.value,
+            system_error_by_prowes=True,
+            tracking=ENDED,
+        )
 
-    def _set_state(self, *, state: str, system_error_by_prowes: bool) -> None:
+    def set_remote_run(self, run_id: str) -> DbDocument:
+        """Store the identifier of the remote run, and mark tracking as queued.
+
+        In one update, so that a worker tracks the run even if the app ends
+        before it has queued the task.
+
+        Args:
+            run_id: Identifier of the run at the WES instance.
+
+        Returns:
+            Updated document.
+
+        Raises:
+            ValueError: The updated document does not conform to the schema.
+        """
+        document = self.collection.find_one_and_update(
+            {"task_id": self.task_id},
+            {"$set": {"wes_endpoint.run_id": run_id, "tracking": queued()}},
+            return_document=ReturnDocument.AFTER,
+        )
+        return self._validated(document)
+
+    def _set_state(
+        self, *, state: str, system_error_by_prowes: bool, **fields: Any
+    ) -> None:
         """Store the run status, and whether proWES set it to `SYSTEM_ERROR`.
+
+        Not stored if another task holds the run by now (cf. `holder`).
 
         Args:
             state: New run status; one of `pro_wes.ga4gh.wes.models.State`.
             system_error_by_prowes: Whether proWES itself set the state to
                 `SYSTEM_ERROR`.
+            **fields: Further fields to set.
         """
-        self.collection.find_one_and_update(
-            {"task_id": self.task_id},
+        result = self.collection.update_one(
+            self._query(),
             {
                 "$set": {
                     "run_log.state": state,
                     "system_error_by_prowes": system_error_by_prowes,
+                    **fields,
                 }
             },
         )
+        if self.holder is not None and result.matched_count == 0:
+            logger.warning(
+                "[%s] State %s not stored: the task no longer holds the run",
+                self.task_id,
+                state,
+            )
+            return
         logger.info("[%s] %s", self.task_id, state)
+
+    def _query(self) -> dict[str, Any]:
+        """Get the filter of updates by the holder of the run, if there is one.
+
+        Returns:
+            The filter.
+        """
+        query = {"task_id": self.task_id}
+        if self.holder is not None:
+            query["tracking.holder"] = self.holder
+        return query
 
     def upsert_fields_in_root_object(
         self,
@@ -120,13 +177,17 @@ class DbDocumentConnector:
             Updated document.
 
         Raises:
+            pro_wes.utils.tracking.TrackingTakenOver: Another task holds the
+                run by now (cf. `holder`); nothing is stored.
             ValueError: The updated document does not conform to the schema.
         """
         document_unvalidated = self.collection.find_one_and_update(
-            {"task_id": self.task_id},
+            self._query(),
             {"$set": {".".join([root, key]): value for (key, value) in kwargs.items()}},
             return_document=ReturnDocument.AFTER,
         )
+        if self.holder is not None and document_unvalidated is None:
+            raise TrackingTakenOver
         return self._validated(document_unvalidated)
 
     def _validated(self, document: Mapping[str, Any] | None) -> DbDocument:

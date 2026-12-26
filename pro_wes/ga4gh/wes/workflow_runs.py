@@ -74,7 +74,7 @@ from pro_wes.ga4gh.wes.versions import (
     downgrade_run_request,
     parse_supported,
 )
-from pro_wes.tasks.track_run_progress import task__track_run_progress
+from pro_wes.tasks.queue_tracking import queue_tracking
 from pro_wes.utils.db import DbDocumentConnector
 from pro_wes.utils.db_names import RUN_COLLECTION, RUN_DB
 from pro_wes.utils.urls import UrlCredentialsMode, sanitize_json, sanitize_url
@@ -601,39 +601,11 @@ class WorkflowRuns:
             attachments=[upload.forwarded for upload in uploads],
             db_connector=db_connector,
         )
-        updated_document_stored: DbDocument = db_connector.upsert_fields_in_root_object(
-            root="wes_endpoint",
-            run_id=response.run_id,
-        )
+        updated_document_stored = db_connector.set_remote_run(response.run_id)
 
-        # ensure WES endpoint is available
-        if (
-            updated_document_stored.wes_endpoint is None
-            or updated_document_stored.wes_endpoint.base_path is None
-        ):
-            raise InternalServerError("No WES endpoint or base path available.")
-
-        if updated_document_stored.wes_endpoint.run_id is None:
-            raise WesEndpointProblem
-
-        # track workflow progress in background; without time limit unless
-        # `timeout_job` is set
-        options: dict[str, Any] = {}
-        if controller_config.timeout_job is not None:
-            options["soft_time_limit"] = controller_config.timeout_job
-        task__track_run_progress.apply_async(
-            None,
-            {
-                "remote_host": updated_document_stored.wes_endpoint.host,
-                "remote_base_path": updated_document_stored.wes_endpoint.base_path,
-                "remote_run_id": updated_document_stored.wes_endpoint.run_id,
-                # required by workers of earlier versions (e.g., in a rolling
-                # update); ignored, never a token
-                "jwt": None,
-            },
-            task_id=updated_document_stored.task_id,
-            **options,
-        )
+        # track workflow progress in background; the run is accepted also if
+        # the broker is unavailable: a worker queues tracking later
+        queue_tracking(self.db_client, updated_document_stored.model_dump())
 
         # the run's own identifier, by which it is found (`GET /runs/{run_id}`)
         if updated_document_stored.run_log.run_id is None:
