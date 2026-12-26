@@ -74,8 +74,8 @@ the broker is available and a worker runs.
     docker compose up -d --wait mongodb rabbitmq
     ```
 
-    Or install them locally (MongoDB 7.0 and RabbitMQ 4.3, as in
-    `docker-compose.yaml`). RabbitMQ 4.3 then needs the setting that
+    Or install them locally (MongoDB 7.0 and RabbitMQ 4.4, as in
+    `docker-compose.yaml`). RabbitMQ then needs the setting that
     `docker-compose.yaml` gives it, as Celery declares transient
     non-exclusive queues, which RabbitMQ denies by default: add
     `deprecated_features.permit.transient_nonexcl_queues = true` to its
@@ -857,7 +857,8 @@ opens pull requests labelled `type: dependencies` once a month, to `dev`,
 grouped per ecosystem: Python dependencies (`pyproject.toml` and `uv.lock`),
 GitHub Actions, the images of the `Dockerfile`, the service images of Docker
 Compose (MongoDB, RabbitMQ, Flower, and Sapporo and WESkit's Redis of the
-integration tests) and the pre-commit hook revisions. Some updates are
+integration tests) and of the Helm chart (the same versions; a test compares
+them), and the pre-commit hook revisions. Some updates are
 made by hand instead:
 
 - FOCA, in `pyproject.toml` and `uv.lock` together with the FOCA base image

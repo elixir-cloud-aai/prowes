@@ -15,8 +15,8 @@ A deployment of proWES consists of:
   earlier versions close the connection to a worker whose waiting tasks
   aren't acknowledged within `consumer_timeout`, by default 30 minutes, so
   raise that limit there);
-- **a volume for the storage of the runs** (`/data`), shared by the app and
-  the worker, which holds the workflow attachments of each run.
+- **a volume for the storage of the runs** (`/data`), which holds the workflow
+  attachments of each run. Only the app needs it.
 
 [Flower](https://flower.readthedocs.io/) can be added to monitor the worker
 (the profile `monitoring` of the Docker Compose setup, see [Getting

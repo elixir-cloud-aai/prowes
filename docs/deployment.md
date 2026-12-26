@@ -364,9 +364,10 @@ external broker, set `broker.enabled: false` and its URL in the Secret.
 
 ## Flower
 
-Flower (`flower.enabled`, off by default) shows the worker's tasks, with
-their arguments, including the tokens that clients sent with their runs, so
-it requires basic authentication: create a Secret with the key `basic-auth`
+Flower (`flower.enabled`, off by default) shows the worker's tasks with
+their arguments (the URLs of WES instances and the identifiers of runs there,
+of all users, but no tokens), and can stop tasks and workers, so it requires
+basic authentication: create a Secret with the key `basic-auth`
 (`<user>:<password>`) and set `flower.existingSecret`. Flower is not exposed
 outside the cluster (the legacy chart's Ingress for Flower is gone; for one of
 your own, admit its controller in `flower.networkPolicy.ingressFrom`); reach it with:

@@ -599,6 +599,15 @@ def test_legacy_values(args: tuple[str, str], message: str) -> None:
     assert "From the legacy chart" in error
 
 
+def test_service_images_as_in_compose() -> None:
+    """The chart runs the images of MongoDB, RabbitMQ and Flower of Compose."""
+    compose = yaml.safe_load((ROOT / "docker-compose.yaml").read_text())
+    values = yaml.safe_load((ROOT / "deployment/values.yaml").read_text())
+    images = {service["image"] for service in compose["services"].values()}
+    for name in ("mongodb", "broker", "flower"):
+        assert values[name]["image"] in images
+
+
 def test_flower() -> None:
     """Flower connects to the broker, with basic authentication."""
     docs = _render(*FLOWER_ON)

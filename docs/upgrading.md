@@ -8,6 +8,23 @@ at a time and read all sections between your version and the target.
 proWES 0.20.0 upgrades FOCA from 0.12 to 0.23. Operators need to check the
 following.
 
+### Stop the earlier version first
+
+There is no rolling upgrade to this version: stop the app and all Celery
+workers of the earlier version before you start this one. Otherwise, runs
+that the earlier version still accepts have no owner, and its workers replace
+run identifiers, don't know new run states, and don't mark the runs that they
+track, so that runs may be lost or tracked twice. With the legacy Helm chart,
+run
+
+```bash
+kubectl scale deployment prowes celery-worker --replicas=0 -n <namespace>
+```
+
+and uninstall it once you have exported the database (see [From the legacy
+chart](deployment.md#from-the-legacy-chart)). With Docker Compose, run `docker
+compose down` before you update the files.
+
 ### Authentication (breaking)
 
 The WES API now requires access tokens (before: it was served without
@@ -24,11 +41,7 @@ let them finish (or cancel them) before upgrading, or set their `user_id`
 in the database to the owner: `<namespace>|<subject>`, where the namespace
 is the issuer unless its entry in `security.auth.issuers` sets `namespace`,
 and the bare subject if that is empty (see [Run
-ownership](access-control.md#run-ownership)). Runs that old pods still
-accept during a rolling upgrade have no owner either: scale proWES down to
-zero replicas before upgrading (with the Helm chart: `kubectl scale
-deployment <release>-prowes --replicas=0`), or set their owners afterwards
-as above.
+ownership](access-control.md#run-ownership)).
 
 Issuers whose URL contains `|` (or a comma or line break) need a
 `namespace` of their own in `security.auth.issuers`: FOCA 0.23 refuses to
@@ -162,15 +175,11 @@ run identifier is `run_log.run_id`) and `task_id`: duplicate run
 identifiers were rejected only by the working directory of each run, not
 across instances of the app that share the database but not the storage.
 
-Stop all apps and Celery workers of the earlier version before the new app
-starts, and run the check below in between (no rolling upgrade): workers of
-earlier versions replace run identifiers (see below), which the new unique
-index rejects if another run has the same one, and their task then fails,
-leaving the run in its current state. Workers of this version don't change
-run identifiers.
-
-Before upgrading, check that no run identifier is stored twice, as the app
-doesn't start otherwise (`IndexConflictError`). Earlier versions replaced
+Workers of earlier versions replace run identifiers (see below), workers of
+this version don't. Once the earlier version is
+[stopped](#stop-the-earlier-version-first), and before this one starts,
+check that no run identifier is stored twice, as the app doesn't start
+otherwise (`IndexConflictError`). Earlier versions replaced
 the identifier of a run with that of the remote WES, or with none, once the
 run was tracked, so databases of long-running deployments may well hold
 duplicates. In `mongosh`, connected to the database of proWES (default:
@@ -395,8 +404,7 @@ that pull `latest`** (e.g., releases of the legacy Helm chart, whose
 default was `elixircloud/prowes:latest`, with `imagePullPolicy: Always`)
 get this release's image on their next restart, with the changes above:
 replace them before (see [Helm chart](#helm-chart-breaking)), and pin a
-release (`X.Y.Z`) rather than `latest`, or, to follow `dev`, `dev` (the
-default of the rebuilt chart, see [Helm chart](#helm-chart-breaking)) or
+release (`X.Y.Z`) rather than `latest`, or, to follow `dev`, `dev` or
 better an existing `sha-<commit>` tag, which never moves (commits that a
 newer push overtook before their image was published have none). The tag
 `dev` exists from the first commit published this way.
@@ -406,9 +414,9 @@ newer push overtook before their image was published have none). The tag
 [`docker-compose.yaml`](https://github.com/elixir-cloud-aai/prowes/blob/dev/docker-compose.yaml)
 builds the image `prowes:local` (before: `prowes:latest`) and keeps its data
 in named volumes instead of `PROWES_DATA_DIR` (default `../data/pro_wes`),
-whose data isn't migrated. It runs MongoDB 7.0, RabbitMQ 4.3 with the
+whose data isn't migrated. It runs MongoDB 7.0, RabbitMQ 4.4 with the
 credentials `prowes:prowes` (configurable, see [Getting
-started](getting-started.md#quick-start); before: `guest`) and Flower 2.0
+started](getting-started.md#quick-start); before: `guest`) and Flower 2.1
 only with the profile `monitoring` and basic authentication. proWES (port
 8090) and Flower (port 5565) are published on the host's loopback interface
 only; RabbitMQ (before: 5682) and MongoDB (before: 27027) are no longer
@@ -456,8 +464,8 @@ the database:
 - Runs that proWES accepted keep being tracked if their workflow type or
   version is later removed from `workflow_type_versions` (new runs are
   still checked). Workers of earlier versions still check stored runs
-  against the service info in the database: stop them before the app of
-  this version accepts runs (no rolling update across this upgrade).
+  against the service info in the database, so [stop them
+  first](#stop-the-earlier-version-first).
 
 ### Helm chart (breaking)
 
@@ -469,8 +477,8 @@ release name. Releases of the legacy chart can't be upgraded in place:
 uninstall them and install the chart anew, as described in [From the legacy
 chart](deployment.md#from-the-legacy-chart). The chart passes `config` to the
 app and the worker as a configuration overlay, takes all credentials from
-Secrets of your own, and deploys the image tag `dev` by default (set
-`prowes.tag` for a fixed version).
+Secrets of your own, and deploys the image of its own version by default (the
+chart in the repository: `dev`; set `prowes.tag` for another one).
 
 ### WES 1.1.0 (breaking)
 
@@ -510,11 +518,9 @@ proWES serves WES 1.1.0 instead of 1.0.1 (see [API](api.md#wes-110)):
   `system_state_counts` of the service info counts, too.
   Older app and worker versions don't know `PREEMPTED`: an older worker
   sets a preempted run to `SYSTEM_ERROR`, and an older app fails with
-  `500` on `GET /runs/{run_id}` for runs stored as `PREEMPTED`. Don't
-  run both versions side by side (e.g., in a rolling update): stop all
-  instances of the older version (app and worker) before the new version
-  starts, and don't downgrade below this version once runs are stored as
-  `PREEMPTED`.
+  `500` on `GET /runs/{run_id}` for runs stored as `PREEMPTED`. So [stop
+  the earlier version first](#stop-the-earlier-version-first), and don't
+  downgrade below this version once runs are stored as `PREEMPTED`.
 - `GET /runs` lists runs as `RunSummary` (before: `RunStatus`): besides
   `run_id` and `state`, each run has `tags` (`{}` without tags) and, once
   the WES instance has reported them, `start_time` and `end_time` (see
@@ -557,11 +563,9 @@ of the worker](operations.md#restarts-of-the-worker). `POST /runs` returns
 the run if the broker is unavailable (before: `500`, although the WES
 instance had got the run).
 
-Stop the app and all workers of earlier versions before you start the
-first new worker (on Kubernetes: scale the Deployments of both to 0, or
-uninstall the legacy chart). Earlier versions don't mark the runs that they create
-and track, so runs could be tracked twice for a while, or be lost with an old
-worker.
+[Stop the earlier version](#stop-the-earlier-version-first) before you start
+the first new worker: it doesn't mark the runs that it creates and tracks, so
+runs could be tracked twice for a while, or be lost with an old worker.
 
 Each time a worker of this version starts, it also queues the tracking
 of all runs of earlier versions that have no final state, but an identifier
