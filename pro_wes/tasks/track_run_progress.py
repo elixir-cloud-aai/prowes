@@ -95,8 +95,9 @@ def task__track_run_progress(
             or is not a valid WES service.
         pro_wes.exceptions.EngineRequestNotSent: The backend list doesn't
             yield the WES instance of the run (e.g., it was removed from the
-            config), so proWES has no credentials for it; the run state is
-            set to `SYSTEM_ERROR` before anything is sent.
+            config), so proWES has no credentials for it; nothing is sent,
+            and the run state is set to `SYSTEM_ERROR`, unless the run has
+            finished already.
         ValueError: The remote service sent too many invalid status
             responses.
         pro_wes.exceptions.EngineProblem: The remote service sent too many
@@ -116,15 +117,15 @@ def task__track_run_progress(
         raise ValueError("Task has no identifier.")
     logger.info("[%s] Start processing...", task_id)
 
-    db_client = DbDocumentConnector(
+    hold = TrackingHold(
         collection=get_collection(RUN_DB, RUN_COLLECTION),
         task_id=task_id,
-    )
-
-    hold = TrackingHold(
-        collection=db_client.collection,
-        task_id=task_id,
         seconds=_hold_seconds(custom_config),
+    )
+    db_client = DbDocumentConnector(
+        collection=hold.collection,
+        task_id=task_id,
+        holder=hold.holder,
     )
     if not hold.take():
         logger.info("[%s] Run already tracked, or tracking ended", task_id)
@@ -217,9 +218,10 @@ def task__track_run_progress(
             "[%s] Run no longer tracked by this task: its hold expired", task_id
         )
         return task_id
-    except (SoftTimeLimitExceeded, ValueError):
+    except (SoftTimeLimitExceeded, ValueError, EngineRequestNotSent):
         # tracking took longer than `custom.post_runs.timeout_job`, or can't
-        # succeed (e.g., the stored document is invalid); runs whose stored
+        # succeed (e.g., the stored document is invalid, or the WES instance
+        # is no longer in the backend list); runs whose stored
         # state is final already (e.g., the limit is hit while the final run
         # log is read) keep it: the stored state is read, as the limit may be
         # hit between storing a state and tracking it
@@ -275,8 +277,7 @@ def _listed_client(
 
     Raises:
         pro_wes.exceptions.EngineRequestNotSent: The backend list doesn't
-            yield the WES instance (reason `no_credentials`); the run state
-            is set to `SYSTEM_ERROR`.
+            yield the WES instance (reason `no_credentials`).
     """
     attempt = 1
     while True:
@@ -302,7 +303,6 @@ def _listed_client(
                 db_client.task_id,
                 host,
             )
-            db_client.set_system_error()
             raise
         return wes_client
 

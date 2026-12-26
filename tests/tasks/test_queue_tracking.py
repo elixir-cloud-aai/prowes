@@ -6,6 +6,7 @@ import logging
 from typing import Any
 
 from bson import encode
+from celery.exceptions import SoftTimeLimitExceeded
 from celery.signals import worker_ready, worker_shutting_down
 from connexion import App
 from foca import get_collection
@@ -17,6 +18,7 @@ import pytest
 
 from pro_wes.celery_worker import celery
 from pro_wes.config_models import CustomConfig
+from pro_wes.exceptions import EngineRequestNotSent
 from pro_wes.ga4gh.wes.client_wes import WesClient
 from pro_wes.ga4gh.wes.models import RunId, RunStatus, State
 from pro_wes.tasks import queue_tracking, track_run_progress
@@ -36,6 +38,10 @@ RUN_REQUEST = {
     "workflow_type_version": "v1.0",
     "workflow_url": "https://example.org/workflow.cwl",
 }
+
+
+# as MongoDB returns times: in UTC, without time zone
+LONG_AGO = datetime(2020, 1, 1)
 
 
 class WorkerKilled(BaseException):
@@ -193,10 +199,11 @@ def _store_run(
         state: State of the run.
         **fields: Further fields of the document.
     """
+    task_id = fields.get("task_id", TASK_ID)
     runs.insert_one(
         {
-            "task_id": TASK_ID,
-            "run_log": {"run_id": "RUN001", "state": state},
+            "task_id": task_id,
+            "run_log": {"run_id": f"RUN-{task_id}", "state": state},
             "wes_endpoint": {
                 "host": BACKEND_URL,
                 "base_path": BASE_PATH,
@@ -359,10 +366,6 @@ def test_hold_expired(
     task__resume_tracking.run()
     # each time the hold is extended counts as late
     monkeypatch.setattr(track_run_progress, "_hold_seconds", lambda _config: 0)
-    # as stored in the database
-    started = _run(runs)["tracking"]["due"] - timedelta(
-        seconds=tracking.QUEUED_SECONDS + 0.5
-    )
     holds: list[dict[str, Any]] = []
 
     def _get_run_status(**_kwargs: Any) -> RunStatus:
@@ -375,7 +378,8 @@ def test_hold_expired(
             The run status, final once the hold was extended.
         """
         holds.append(_run(runs)["tracking"])
-        _pass_time(runs)
+        # long ago, so that any extension is later
+        runs.update_one({}, {"$set": {"tracking.due": LONG_AGO}})
         if not extended:
             assert task__resume_tracking.run() == 1
         state = State.COMPLETE if len(holds) == 3 else State.RUNNING
@@ -387,15 +391,115 @@ def test_hold_expired(
         assert len({hold["holder"] for hold in holds}) == 1
         # the time that had passed is extended before each request
         assert len(holds) == 3
-        assert all(hold["due"] > started for hold in holds)
+        assert all(hold["due"] > LONG_AGO for hold in holds)
         assert _run(runs)["run_log"]["state"] == "COMPLETE"
         assert _run(runs)["tracking"]["due"] is None
     else:
         assert len(holds) == 1
-        assert _run(runs)["run_log"]["state"] == "RUNNING"
+        # `RUNNING` isn't stored without a hold
+        assert _run(runs)["run_log"]["state"] == "INITIALIZING"
         # left to the task that was queued
         assert _run(runs)["tracking"]["due"] is not None
         assert len(broker.queue) == 1
+
+
+@pytest.mark.parametrize(("due", "taken"), [(-1, True), (60, False)])
+def test_take_held_run(
+    runs: Collection[dict[str, Any]], due: float, taken: bool
+) -> None:
+    """Tasks take runs that another one holds only once the hold has expired."""
+    _store_run(runs, tracking={"holder": "other", "due": tracking.due_in(due)})
+    hold = tracking.TrackingHold(collection=runs, task_id=TASK_ID, seconds=60)
+    assert hold.take() is taken
+    holder = _run(runs)["tracking"]["holder"]
+    assert holder == (hold.holder if taken else "other")
+
+
+def test_end_hold_of_other_task(runs: Collection[dict[str, Any]]) -> None:
+    """Tasks that lost their hold don't end the tracking of the new holder."""
+    _store_run(runs)
+    hold = tracking.TrackingHold(collection=runs, task_id=TASK_ID, seconds=60)
+    assert hold.take()
+    _pass_time(runs)
+    other = tracking.TrackingHold(collection=runs, task_id=TASK_ID, seconds=60)
+    assert other.take()
+    before = _run(runs)["tracking"]
+    hold.end()
+    assert _run(runs)["tracking"] == before
+
+
+def test_broker_unavailable_for_held_run(
+    runs: Collection[dict[str, Any]], broker: FakeBroker
+) -> None:
+    """Runs that a task holds aren't due if they can't be queued."""
+    _store_run(runs, tracking={"holder": "other", "due": tracking.due_in(60)})
+    before = _run(runs)
+    broker.available = False
+    assert not queue_tracking.queue_tracking(runs, before)
+    assert _run(runs) == before
+
+
+@pytest.mark.parametrize("failing", [True, False])
+def test_states_of_task_without_hold(
+    runs: Collection[dict[str, Any]],
+    wes: FakeWes,
+    broker: FakeBroker,
+    failing: bool,
+) -> None:
+    """Tasks that lost their hold store no states, and don't end tracking.
+
+    E.g., if the host of the worker was suspended during a request.
+    """
+    _store_run(runs, "RUNNING")
+    task__resume_tracking.run()
+    other = tracking.TrackingHold(collection=runs, task_id=TASK_ID, seconds=60)
+
+    def _get_run_status(**_kwargs: Any) -> RunStatus:
+        """Have another task take the run, then answer, or fail.
+
+        Args:
+            **_kwargs: Arguments; ignored.
+
+        Returns:
+            A final run status.
+
+        Raises:
+            SoftTimeLimitExceeded: If the request is to fail.
+        """
+        _pass_time(runs)
+        assert other.take()
+        if failing:
+            raise SoftTimeLimitExceeded
+        return RunStatus(run_id=REMOTE_RUN_ID, state=State.CANCELED)
+
+    wes.get_run_status = _get_run_status  # type: ignore[method-assign]
+    if failing:
+        with pytest.raises(SoftTimeLimitExceeded):
+            broker.run_next()
+    else:
+        broker.run_next()
+    run = _run(runs)
+    assert run["run_log"]["state"] == "RUNNING"
+    assert run["tracking"]["holder"] == other.holder
+    assert run["tracking"]["due"] is not None
+
+
+@pytest.mark.usefixtures("wes")
+def test_final_state_kept_without_backend(
+    runs: Collection[dict[str, Any]], broker: FakeBroker
+) -> None:
+    """Runs keep their final state if their WES instance is no longer listed.
+
+    I.e., if the worker was killed before it stored the final run log.
+    """
+    _store_run(runs, "COMPLETE")
+    runs.update_one({}, {"$set": {"wes_endpoint.host": "https://removed.example.org"}})
+    assert task__resume_tracking.run() == 1
+    with pytest.raises(EngineRequestNotSent):
+        broker.run_next()
+    assert _run(runs)["run_log"]["state"] == "COMPLETE"
+    assert "system_error_by_prowes" not in _run(runs)
+    assert _run(runs)["tracking"] == {"holder": None, "due": None}
 
 
 def test_hold_longer_than_requests() -> None:
@@ -477,6 +581,24 @@ def test_runs_of_earlier_versions(
     assert task__resume_tracking.run() == 0
     assert task__resume_tracking.run(unmarked=True) == count
     assert len(broker.queue) == count
+
+
+def test_runs_of_earlier_versions_broker_unavailable(
+    runs: Collection[dict[str, Any]], broker: FakeBroker
+) -> None:
+    """All runs of earlier versions are queued once the broker is back."""
+    for number in range(3):
+        _store_run(runs, "RUNNING", tracking=None, task_id=f"task-{number}")
+    broker.available = False
+    assert task__resume_tracking.run(unmarked=True) == 0
+    broker.available = True
+    # the worker looks for runs without mark only once
+    assert task__resume_tracking.run() == 3
+    assert {options["task_id"] for _, options in broker.queue} == {
+        "task-0",
+        "task-1",
+        "task-2",
+    }
 
 
 def test_time_limit(

@@ -119,9 +119,10 @@ Requests to WES instances go through FOCA's guarded HTTP client (see [WES
 instances](configuration.md#wes-instances)). Check the following:
 
 - Responses larger than `custom.wes.max_response_size` (new; default 16
-  MiB) fail the request. Raising it doesn't help for larger run logs:
-  MongoDB stores run documents of at most 16 MiB, and fields of run logs
-  that don't fit are left out (see [Run logs](#run-logs)).
+  MiB) fail the request, and nothing of the run log is stored. Raise it
+  for WES instances with larger run logs (and the worker's memory with it);
+  fields that don't fit into a run document of 16 MiB are still left out
+  (see [Run logs](#run-logs)).
 - Proxy settings (`HTTPS_PROXY` and the like) and `.netrc` files of the
   environment are ignored: WES instances must be reachable directly.
 - Certificates are verified with the public certificate authorities of
@@ -556,7 +557,13 @@ of the worker](operations.md#restarts-of-the-worker). `POST /runs` returns
 the run if the broker is unavailable (before: `500`, although the WES
 instance had got the run).
 
-When the first worker of this version starts, it also queues the tracking
+Stop the app and all workers of earlier versions before you start the
+first new worker (on Kubernetes: scale the Deployments of both to 0, or
+uninstall the legacy chart). Earlier versions don't mark the runs that they create
+and track, so runs could be tracked twice for a while, or be lost with an old
+worker.
+
+Each time a worker of this version starts, it also queues the tracking
 of all runs of earlier versions that have no final state, but an identifier
 at the WES instance. Runs that the WES instance no longer knows, or whose
 WES instance is no longer in `custom.wes.backends`, become `SYSTEM_ERROR`
@@ -575,8 +582,12 @@ db.runs.countDocuments({
 ```
 
 The number of runs that are tracked at a time is limited by the processes of
-the workers, as before: the Helm chart now has 10 processes instead of 2
-(see [Number of tracked runs](operations.md#number-of-tracked-runs)).
+the workers, as before: the Helm chart now has 10 processes instead of 2,
+and the worker requests 1 GiB of memory instead of 512 MiB (also its limit),
+with a CPU limit of 500m instead of 200m; check the quotas of your namespace.
+If you set `worker.command` or `worker.resources` yourself, your values stay:
+adapt both together (see [Number of tracked
+runs](operations.md#number-of-tracked-runs)).
 
 ### Tokens and failed runs
 

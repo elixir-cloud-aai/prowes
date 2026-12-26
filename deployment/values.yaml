@@ -373,8 +373,8 @@ mongodb:
 # times `--concurrency` runs are tracked at a time, for all users together;
 # further ones stay `UNKNOWN` until a process is free. Provide a process
 # for each run that you expect to be active at a time, and about 30 MiB of
-# memory for each process, plus room for large run logs (see
-# docs/operations.md, "Number of tracked runs")
+# memory for each process and 80 MiB for the worker itself, plus room for
+# large run logs (see docs/operations.md, "Number of tracked runs")
 worker:
   enabled: true
   # Command of the worker's container; `--task-events` sends the events that

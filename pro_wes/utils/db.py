@@ -18,16 +18,21 @@ class DbDocumentConnector:
     Args:
         collection: Database collection.
         task_id: Celery task identifier.
+        holder: Holder of the run (cf. :py:mod:`pro_wes.utils.tracking`), for
+            the task that tracks it: run states are then only stored as long
+            as it holds the run. By default, they are always stored.
     """
 
     def __init__(
         self,
         collection: Collection[dict[str, Any]],
         task_id: str,
+        holder: str | None = None,
     ) -> None:
         """Class constructor."""
         self.collection: Collection[dict[str, Any]] = collection
         self.task_id: str = task_id
+        self.holder: str | None = holder
 
     def get_document(
         self,
@@ -119,14 +124,19 @@ class DbDocumentConnector:
     ) -> None:
         """Store the run status, and whether proWES set it to `SYSTEM_ERROR`.
 
+        Not stored if another task holds the run by now (cf. `holder`).
+
         Args:
             state: New run status; one of `pro_wes.ga4gh.wes.models.State`.
             system_error_by_prowes: Whether proWES itself set the state to
                 `SYSTEM_ERROR`.
             **fields: Further fields to set.
         """
-        self.collection.find_one_and_update(
-            {"task_id": self.task_id},
+        query = {"task_id": self.task_id}
+        if self.holder is not None:
+            query["tracking.holder"] = self.holder
+        result = self.collection.update_one(
+            query,
             {
                 "$set": {
                     "run_log.state": state,
@@ -135,6 +145,13 @@ class DbDocumentConnector:
                 }
             },
         )
+        if self.holder is not None and result.matched_count == 0:
+            logger.warning(
+                "[%s] State %s not stored: the task no longer holds the run",
+                self.task_id,
+                state,
+            )
+            return
         logger.info("[%s] %s", self.task_id, state)
 
     def upsert_fields_in_root_object(

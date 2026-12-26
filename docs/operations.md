@@ -11,7 +11,10 @@ A deployment of proWES consists of:
   same image, which tracks forwarded runs (see [Run
   tracking](#run-tracking)), as many at a time as it has processes;
 - **MongoDB** (4.4 or later; Docker Compose runs 7.0), which stores the runs;
-- **RabbitMQ**, the broker between the app and the worker;
+- **RabbitMQ**, the broker between the app and the worker (4.3 or later;
+  earlier versions close the connection to a worker whose waiting tasks
+  aren't acknowledged within `consumer_timeout`, by default 30 minutes, so
+  raise that limit there);
 - **a volume for the storage of the runs** (`/data`), shared by the app and
   the worker, which holds the workflow attachments of each run.
 

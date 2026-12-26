@@ -92,15 +92,16 @@ def task__resume_tracking(unmarked: bool = False) -> int:
 
     Args:
         unmarked: Whether to queue tracking also for runs without mark that
-            haven't ended (stored by earlier versions).
+            haven't ended (stored by earlier versions). They are all marked as
+            due first, so that they are found again if the broker is
+            unavailable.
 
     Returns:
         Number of runs whose tracking was queued.
     """
     collection = get_collection(RUN_DB, RUN_COLLECTION)
-    due: list[dict[str, Any]] = [{"tracking.due": {"$lte": due_in(0)}}]
     if unmarked:
-        due.append(
+        collection.update_many(
             {
                 "tracking": None,
                 "task_id": {"$type": "string"},
@@ -110,12 +111,14 @@ def task__resume_tracking(unmarked: bool = False) -> int:
                 "wes_endpoint.host": {"$type": "string"},
                 "wes_endpoint.base_path": {"$type": "string"},
                 "wes_endpoint.run_id": {"$type": "string"},
-            }
+            },
+            {"$set": {"tracking": {"holder": None, "due": due_in(0)}}},
         )
+    due = {"tracking.due": {"$lte": due_in(0)}}
     count = 0
     while True:
         document = collection.find_one_and_update(
-            {"$or": due},
+            due,
             {"$set": {"tracking": queued()}},
             projection={"task_id": True, "wes_endpoint": True},
             return_document=ReturnDocument.AFTER,
