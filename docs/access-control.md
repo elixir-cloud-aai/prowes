@@ -58,6 +58,29 @@ Authentication can be switched off only by changing `disable_auth` of
 start runs, and runs have no owner (every client sees all runs). Don't do
 this outside local tests.
 
+## Who can start runs
+
+!!! warning "Every holder of an accepted token can start runs"
+    proWES checks that a token is valid, but not who its holder is: there
+    is no check of groups, roles or entitlements yet
+    ([#48](https://github.com/elixir-cloud-aai/prowes/issues/48)). Everyone
+    who gets a token that proWES accepts can start runs, and proWES sends
+    them to the WES instances with its own credentials, without naming the
+    user. Restrictions of a WES instance to certain users or groups
+    therefore don't apply to runs that come through proWES.
+
+Until access control is available:
+
+- Don't connect WES instances that only certain users or groups may use.
+- If only certain users may use proWES, restrict at the identity provider
+  who can log in to the clients whose tokens proWES accepts (for example,
+  to the members of a group).
+- Accept tokens of as few clients as possible: list only their audiences in
+  `security.auth.audience`, and their client IDs in `security.auth.clients`.
+  A portal that is open to everyone opens proWES to everyone, too.
+- Give proWES's client at the WES instances only the rights and quotas that
+  all these users may have.
+
 ## Credentials of WES instances
 
 proWES authenticates at the WES instances that runs are forwarded to with

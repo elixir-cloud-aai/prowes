@@ -45,10 +45,18 @@ deployments on Kubernetes and for development, respectively.
 !!! note "Work in progress"
     proWES is being aligned with
     [proTES](https://protes.readthedocs.io/), the gateway for the GA4GH Task
-    Execution Service: authentication at WES instances, FOCA's
-    gateway plugins for routing and processing runs, and WES 1.1.0. Until
-    then, runs are forwarded to the first of the configured WES instances
-    (see [WES instances](configuration.md#wes-instances)).
+    Execution Service. Still to come are FOCA's gateway plugins for routing
+    and processing runs
+    ([#121](https://github.com/elixir-cloud-aai/prowes/issues/121)), access
+    control with roles and shared runs
+    ([#48](https://github.com/elixir-cloud-aai/prowes/issues/48)), and token
+    exchange
+    ([#198](https://github.com/elixir-cloud-aai/prowes/issues/198)). Until
+    then, each run goes to the first of the configured WES instances that
+    can run it unchanged (see [WES
+    instances](configuration.md#wes-instances)), and everyone with an
+    accepted token can start runs (see [Who can start
+    runs](access-control.md#who-can-start-runs)).
 
 ## Citation
 
