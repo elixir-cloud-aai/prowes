@@ -362,6 +362,9 @@ def test_base_stage_upgrades_os_packages() -> None:
     assert found, base_stage
     command = " ".join(step.replace("\\\n", " ").split())
     assert command.startswith("RUN apt-get update --error-on=any "), command
+    # one `&&` chain, so that a failed guard fails the build (no `||`, `;`)
+    assert "||" not in command, command
+    assert ";" not in command, command
     for part in (
         "DEBIAN_FRONTEND=noninteractive",
         "apt-get install -y --no-install-recommends --only-upgrade",
