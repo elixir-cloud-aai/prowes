@@ -52,6 +52,7 @@ from pro_wes.exceptions import (
 from pro_wes.ga4gh.wes.backends import find_backend
 from pro_wes.ga4gh.wes.client_wes import DOT_SEGMENTS, WesClient
 from pro_wes.ga4gh.wes.models import (
+    HIDE_INPUT,
     STORED_CONTEXT,
     Attachment,
     DbDocument,
@@ -347,7 +348,7 @@ the stored task logs answer: the WES instance doesn't serve the endpoints,
 or doesn't know the run (e.g., any longer) or the task."""
 
 STORED_TASK_LOGS: TypeAdapter[list[TaskLog | Log] | None] = TypeAdapter(
-    list[TaskLog | Log] | None
+    list[TaskLog | Log] | None, config=HIDE_INPUT
 )
 """Task logs as stored with runs (`run_log.task_logs`)."""
 
@@ -678,8 +679,12 @@ class WorkflowRuns:
                 (:py:class:`pro_wes.exceptions.EngineOutcomeUnknown`); the run
                 is set to `SYSTEM_ERROR`.
             pro_wes.exceptions.BadRequest: The WES instance answered with
-                `400`; and `401` and `403` likewise (cf. `REMOTE_ERRORS`);
-                other errors are `500`. The run is set to `SYSTEM_ERROR`.
+                `400`; and `401` and `403` likewise (cf. `REMOTE_ERRORS`).
+                The run is set to `SYSTEM_ERROR`.
+            pro_wes.exceptions.EngineRefused: The WES instance answered with
+                another error; the run is set to `SYSTEM_ERROR`.
+            pro_wes.exceptions.EngineInvalidResponse: The WES instance sent
+                an invalid response; the run is set to `SYSTEM_ERROR`.
         """
         controller_config = self.config.post_runs
         deadline = time.monotonic() + controller_config.forward_timeout
@@ -727,9 +732,26 @@ class WorkflowRuns:
             except EngineUnavailable:
                 db_connector.set_system_error()
                 raise
-            if isinstance(response, ErrorResponse):
+            except ValueError as exc:
+                # a successful response that is no `RunId`; the form data and
+                # the timeout, for which the client also raises `ValueError`,
+                # are validated already
+                logger.error(
+                    "WES instance at %s sent an invalid response to workflow run '%s'.",
+                    wes_client.url,
+                    run_id,
+                )
                 db_connector.set_system_error()
-                raise REMOTE_ERRORS.get(response.status_code, InternalServerError)
+                raise EngineInvalidResponse from exc
+            if isinstance(response, ErrorResponse):
+                logger.error(
+                    "WES instance at %s answered workflow run '%s' with status %s.",
+                    wes_client.url,
+                    run_id,
+                    response.status_code,
+                )
+                db_connector.set_system_error()
+                raise REMOTE_ERRORS.get(response.status_code, EngineRefused)
             return response
 
     @staticmethod

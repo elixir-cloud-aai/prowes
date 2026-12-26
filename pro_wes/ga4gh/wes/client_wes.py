@@ -192,30 +192,6 @@ def _access(
     return "http" in entry.url_schemes, True
 
 
-def _validate[T: BaseModel](body: Any, model: type[T]) -> ErrorResponse | T:
-    """Validate a response body as the model of an operation or as an error.
-
-    Args:
-        body: Parsed JSON body.
-        model: Model of the operation's response.
-
-    Returns:
-        The body as the model, or as an error response.
-
-    Raises:
-        ValueError: The body is neither.
-    """
-    if not isinstance(body, dict):
-        raise ValueError(f"invalid response: {body}")
-    try:
-        return model(**body)
-    except ValidationError:
-        try:
-            return ErrorResponse(**body)
-        except ValidationError as exc:
-            raise ValueError(f"invalid response: {body}") from exc
-
-
 class WesClient:
     """Client to communicate with GA4GH WES API.
 
@@ -290,16 +266,16 @@ class WesClient:
                 default the client's (`custom.defaults.timeout`).
 
         Returns:
-            Response object according to WES API schema `ServiceInfo`. Cf.
+            Response object according to WES API schema `ServiceInfo`, or an
+            error (cf. `_read()`). Cf.
                 `pro_wes/api/20230914.tag_1_1_0.workflow_execution_service.openapi.yaml`
 
         Raises:
-            pro_wes.exceptions.EngineUnavailable: The request failed.
-            ValueError: The response does not conform to any of the expected
-                schemas.
+            pro_wes.exceptions.EngineUnavailable: The request failed, or a
+                response of `2xx` status is no JSON.
+            ValueError: A response of `2xx` status is no `ServiceInfo`.
         """
-        body = self._request("GET", "/service-info", timeout=timeout)
-        return _validate(body, ServiceInfo)
+        return self._read("/service-info", ServiceInfo, timeout)
 
     def read_service_info(self, timeout: float | None = None) -> tuple[int, Any]:
         """Read the service info of the WES instance, as it is.
@@ -358,33 +334,44 @@ class WesClient:
                 not tried again, if any (the first try is always made).
 
         Returns:
-            WES API schema `RunId`. Cf.
+            WES API schema `RunId` if the WES instance accepted the run (a
+            `2xx` status), else `ErrorResponse` with the HTTP status of the
+            response, whatever its body (e.g., problem details, or no JSON).
+            Cf.
                 `pro_wes/api/20230914.tag_1_1_0.workflow_execution_service.openapi.yaml`
 
         Raises:
-            ValueError: The form data does not conform to the expected schema.
-            pro_wes.exceptions.EngineUnavailable: The request failed.
-            ValueError: The response does not conform to any of the expected
-                schemas.
+            pro_wes.exceptions.EngineUnavailable: The request failed, or a
+                response of `2xx` status is no JSON.
+            ValueError: The form data does not conform to the expected schema
+                (nothing is sent), or a response of `2xx` status is no
+                `RunId`, or one with an identifier that can't address the run
+                (cf. `_is_usable()`).
         """
         try:
             RunRequest(**form_data)
         except Exception as exc:
-            raise ValueError(f"invalid form data: {form_data}") from exc
+            # the form data aren't logged (e.g., workflow parameters)
+            raise ValueError(f"invalid form data: {type(exc).__name__}") from None
         fields: list[tuple[str, str | tuple[str, bytes]]] = list(form_data.items())
         fields.extend(
             ("workflow_attachment", attachment) for attachment in attachments or ()
         )
         data, content_type = encode_multipart_formdata(fields)
-        body = self._request(
-            "POST",
-            "/runs",
-            timeout=timeout,
-            data=data,
-            content_type=content_type,
-            deadline=deadline,
+        answer = _parse(
+            self._send(
+                "POST",
+                "/runs",
+                timeout=timeout,
+                data=data,
+                content_type=content_type,
+                deadline=deadline,
+            ),
+            RunId,
         )
-        return _validate(body, RunId)
+        if isinstance(answer, RunId) and not _is_usable(answer.run_id):
+            raise ValueError("invalid response: unusable run identifier")
+        return answer
 
     def get_runs(
         self,
@@ -397,16 +384,15 @@ class WesClient:
                 default the client's (`custom.defaults.timeout`).
 
         Returns:
-            WES API schema `RunListResponse`. Cf.
+            WES API schema `RunListResponse`, or an error (cf. `_read()`). Cf.
                 `pro_wes/api/20230914.tag_1_1_0.workflow_execution_service.openapi.yaml`
 
         Raises:
-            pro_wes.exceptions.EngineUnavailable: The request failed.
-            ValueError: The response does not conform to any of the expected
-                schemas.
+            pro_wes.exceptions.EngineUnavailable: The request failed, or a
+                response of `2xx` status is no JSON.
+            ValueError: A response of `2xx` status is no `RunListResponse`.
         """
-        body = self._request("GET", "/runs", timeout=timeout)
-        return _validate(body, RunListResponse)
+        return self._read("/runs", RunListResponse, timeout)
 
     def get_run(
         self,
@@ -430,9 +416,14 @@ class WesClient:
 
         Raises:
             pro_wes.exceptions.EngineUnavailable: The request failed, or the
-                response is no JSON object.
+                response is of an error status or no JSON object.
         """
-        body = self._request("GET", f"/runs/{run_id}", timeout=timeout)
+        response = self._send("GET", _run_path(run_id), timeout=timeout)
+        if not _is_success(response):
+            raise EngineUnavailable(
+                f"external workflow engine answered with status {response.status}"
+            )
+        body = _json(response)
         if not isinstance(body, dict):
             raise EngineUnavailable("external workflow engine sent no JSON object")
         return body
@@ -450,16 +441,15 @@ class WesClient:
                 default the client's (`custom.defaults.timeout`).
 
         Returns:
-            WES API schema `RunStatus`. Cf.
+            WES API schema `RunStatus`, or an error (cf. `_read()`). Cf.
                 `pro_wes/api/20230914.tag_1_1_0.workflow_execution_service.openapi.yaml`
 
         Raises:
-            pro_wes.exceptions.EngineUnavailable: The request failed.
-            ValueError: The response does not conform to any of the expected
-                schemas.
+            pro_wes.exceptions.EngineUnavailable: The request failed, or a
+                response of `2xx` status is no JSON.
+            ValueError: A response of `2xx` status is no `RunStatus`.
         """
-        body = self._request("GET", f"/runs/{run_id}/status", timeout=timeout)
-        return _validate(body, RunStatus)
+        return self._read(f"{_run_path(run_id)}/status", RunStatus, timeout)
 
     def cancel_run(
         self,
@@ -485,17 +475,9 @@ class WesClient:
                 response of `2xx` status is no JSON.
             ValueError: A response of `2xx` status is no `RunId`.
         """
-        response = self._send("POST", f"/runs/{run_id}/cancel", timeout=timeout)
-        if not 200 <= response.status < 300:
-            return ErrorResponse(
-                msg=f"WES instance answered with status {response.status}",
-                status_code=response.status,
-            )
-        try:
-            return RunId(**_json(response))
-        except (TypeError, ValidationError):
-            # the body isn't logged (it may be large)
-            raise ValueError("invalid response: no run identifier") from None
+        return _parse(
+            self._send("POST", f"{_run_path(run_id)}/cancel", timeout=timeout), RunId
+        )
 
     def list_tasks(
         self,
@@ -528,7 +510,7 @@ class WesClient:
         query: dict[str, str | int] = {"page_size": page_size}
         if page_token:
             query["page_token"] = page_token
-        path = f"/runs/{_segment(run_id)}/tasks?{urlencode(query)}"
+        path = f"{_run_path(run_id)}/tasks?{urlencode(query)}"
         return self._read(path, TaskListResponse, timeout)
 
     def get_task(
@@ -560,7 +542,7 @@ class WesClient:
         """
         if task_id in DOT_SEGMENTS:
             raise ValueError("task identifier is a dot segment")
-        path = f"/runs/{_segment(run_id)}/tasks/{_segment(task_id)}"
+        path = f"{_run_path(run_id)}/tasks/{_segment(task_id)}"
         return self._read(path, TaskLog, timeout)
 
     def _read[T: BaseModel](
@@ -583,20 +565,7 @@ class WesClient:
             ValueError: A response of `2xx` status is no JSON object of the
                 model.
         """
-        response = self._send("GET", path, timeout=timeout)
-        if not 200 <= response.status < 300:
-            return ErrorResponse(
-                msg=f"WES instance answered with status {response.status}",
-                status_code=response.status,
-            )
-        body = _json(response)
-        if not isinstance(body, dict):
-            raise ValueError(f"invalid response: no {model.__name__}")
-        try:
-            return model(**body)
-        except ValidationError:
-            # the body isn't logged (it may be large)
-            raise ValueError(f"invalid response: no {model.__name__}") from None
+        return _parse(self._send("GET", path, timeout=timeout), model)
 
     def require_listed(self) -> tuple[Backend, ServiceEntry | RegistryEntry]:
         """Get the backend and entry of the WES instance in the backend list.
@@ -674,40 +643,6 @@ class WesClient:
                 f"No credentials for WES instance {self.host}: {exc}",
                 reason=NO_CREDENTIALS,
             ) from exc
-
-    def _request(
-        self,
-        method: str,
-        path: str,
-        timeout: float | None = None,
-        data: bytes | None = None,
-        content_type: str | None = None,
-        deadline: float | None = None,
-    ) -> Any:
-        """Send a request to the WES API and parse the response.
-
-        Args:
-            method: HTTP method.
-            path: Path of the endpoint, relative to the WES API.
-            timeout: Timeout of each try as a whole, in seconds; by default
-                the client's.
-            data: Body, if any.
-            content_type: Type of the body, if any.
-            deadline: `time.monotonic()` value after which the request is
-                not tried again, if any.
-
-        Returns:
-            Parsed JSON body of the response, whatever its status.
-
-        Raises:
-            pro_wes.exceptions.EngineRequestNotSent: The WES instance
-                certainly didn't get the request (cf. `_send()`).
-            pro_wes.exceptions.EngineOutcomeUnknown: The WES instance may
-                have got the request (cf. `_send()`), or its response is no
-                JSON.
-            pydantic.ValidationError: The timeout is invalid (cf. `_send()`).
-        """
-        return _json(self._send(method, path, timeout, data, content_type, deadline))
 
     def _send(
         self,
@@ -890,6 +825,97 @@ def _segment(value: str) -> str:
     return quote(value, safe="")
 
 
+def _is_usable(run_id: str) -> bool:
+    """Tell whether an identifier can address a run of a WES instance.
+
+    Args:
+        run_id: Workflow run identifier at the WES instance.
+
+    Returns:
+        Whether it is a path segment of its own (not empty, nor a dot
+        segment) and can be encoded (JSON allows lone surrogates, which UTF-8,
+        and so the database, doesn't).
+    """
+    try:
+        run_id.encode()
+    except UnicodeEncodeError:
+        return False
+    return run_id != "" and run_id not in DOT_SEGMENTS
+
+
+def _run_path(run_id: str) -> str:
+    """Get the path of a run, relative to the WES API.
+
+    WES instances choose the identifiers of their runs, so they are escaped,
+    lest a WES instance points requests with the credentials of proWES at
+    other resources of its host.
+
+    Args:
+        run_id: Workflow run identifier at the WES instance.
+
+    Returns:
+        The path, with the identifier as one segment.
+
+    Raises:
+        pro_wes.exceptions.EngineRequestNotSent: The identifier can't address
+            a run (cf. `_is_usable()`; e.g., stored by an earlier version);
+            reason `invalid_request`.
+    """
+    if not _is_usable(run_id):
+        raise EngineRequestNotSent(
+            "run identifier of the WES instance can't address a run",
+            reason="invalid_request",
+        )
+    return f"/runs/{_segment(run_id)}"
+
+
+def _is_success(response: HttpResponse) -> bool:
+    """Tell whether a response has a `2xx` status.
+
+    Args:
+        response: Response of the WES instance.
+
+    Returns:
+        Whether its status is a `2xx` one.
+    """
+    return 200 <= response.status < 300
+
+
+def _parse[T: BaseModel](response: HttpResponse, model: type[T]) -> ErrorResponse | T:
+    """Parse a response as the model of an operation, or as an error.
+
+    The HTTP status decides, as error responses have various bodies (WES
+    `ErrorResponse`, problem details, or no JSON).
+
+    Args:
+        response: Response of the WES instance.
+        model: Model of successful responses.
+
+    Returns:
+        The body of a `2xx` response as the model, else `ErrorResponse` with
+        the HTTP status of the response, whatever its body.
+
+    Raises:
+        pro_wes.exceptions.EngineOutcomeUnknown: A response of `2xx` status is
+            no JSON.
+        ValueError: A response of `2xx` status is no JSON object of the
+            model; the message holds nothing of the body, as it is logged.
+    """
+    if not _is_success(response):
+        return ErrorResponse(
+            msg=f"WES instance answered with status {response.status}",
+            status_code=response.status,
+        )
+    body = _json(response)
+    try:
+        return model.model_validate(body)
+    except ValidationError:
+        raise ValueError(
+            f"invalid response: no {model.__name__} (status {response.status},"
+            f" {len(response.content)} bytes)"
+        ) from None
+
+
 def _json(response: HttpResponse) -> Any:
     """Parse the body of a response of a WES instance as JSON.
 
@@ -904,7 +930,8 @@ def _json(response: HttpResponse) -> Any:
     """
     try:
         return response.json()
-    except ValueError as exc:
+    except (RecursionError, ValueError) as exc:
+        # also JSON too deeply nested to decode
         raise EngineOutcomeUnknown(
             "external workflow engine sent no JSON", reason="invalid_json"
         ) from exc

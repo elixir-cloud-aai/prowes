@@ -363,10 +363,14 @@ whatever their body, so `400` and `415` for bodies that aren't readable
 forms are answered to authenticated clients only.
 
 Errors of the WES instance when a run is forwarded become `400`, `401`,
-`403` or, for all others, `500` responses of proWES, and the run gets the
-state `SYSTEM_ERROR`. So does a run whose workflow attachments can't be
-written to the storage of the runs (`500`, "Storage is not accessible."); it
-is not forwarded.
+`403` or, for all others, `500` responses of proWES ("The remote WES service
+answered with an error."), and the run gets the state `SYSTEM_ERROR`. The
+HTTP status of its answer decides, whatever the body (e.g., problem details).
+A `2xx` answer without a usable run identifier becomes `500`, "The remote WES
+service sent an invalid response.", and the run gets the state
+`SYSTEM_ERROR`, too, although the WES instance may be executing it. So does a
+run whose workflow attachments can't be written to the storage of the runs
+(`500`, "Storage is not accessible."); it is not forwarded.
 
 Error responses of `POST /runs` for requests that proWES rejects (neither
 stored nor forwarded):
@@ -378,7 +382,11 @@ stored nor forwarded):
 | `415 Unsupported Media Type` | The body isn't a form: run requests are `multipart/form-data` (as in WES), or `application/x-www-form-urlencoded` if they have no workflow attachments; other media types (e.g., JSON) and bodies without a media type are refused |
 | `503 Service Unavailable` | No WES instance is available: none is configured (`custom.wes.backends`), or its registries list none (yet) (see [WES instances](configuration.md#wes-instances)) |
 
-The `detail` of each names the cause; credentials of URLs are never echoed.
+The `detail` of most names the cause, with the invalid fields in `errors` if
+proWES knows them (e.g., unknown fields, tags that are too large). Missing
+fields and fields with invalid values (e.g., `workflow_params` that is no JSON
+object) only get "The request is malformed."; so do requests that the WES
+instance refuses with `400`. Credentials of URLs are never echoed.
 `POST /runs/{run_id}/cancel` refuses runs that aren't cancelable with `409
 Conflict` (see [Run states](#run-states)).
 Responses that don't conform to the specification (e.g., a
