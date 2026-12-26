@@ -66,8 +66,9 @@ error of the guarded client that names the cause. After
 `2xx` answer that is no JSON), the run is `SYSTEM_ERROR` in proWES, but the
 WES instance may still have created and run it. The same holds after the
 error "sent an invalid response to workflow run" (a `2xx` answer without a
-usable run identifier), but not after "answered workflow run ... with status
-..." (the WES instance refused the run).
+usable run identifier). After "answered workflow run ... with status ...",
+the WES instance refused the run, except for `502`, `503` and `504`, which
+gateways in front of it may send after it got the run.
 
 ## Database indexes
 
