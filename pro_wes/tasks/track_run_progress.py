@@ -462,10 +462,28 @@ def _update_run_log(
     return _store_run_log(db_client=db_client, fields=fields)
 
 
-# Errors of fields that MongoDB can't store: documents that are too large or
-# nested too deeply (also reported by the server, as `OperationFailure`),
-# integers above 64 bits, and strings that can't be encoded
-UNSTORABLE = (InvalidDocument, OperationFailure, OverflowError, UnicodeError)
+# Errors of the MongoDB client for fields that can't be stored: documents that
+# are too large, integers above 64 bits, and strings that can't be encoded
+UNSTORABLE = (InvalidDocument, OverflowError, UnicodeError)
+
+# Error codes of the MongoDB server for such fields: documents that are nested
+# too deeply (15) or too large (10334, 17419), and, before MongoDB 5.0, names
+# with `$` (52) or `.` (57)
+UNSTORABLE_CODES = (15, 52, 57, 10334, 17419)
+
+
+def _is_unstorable(exc: Exception) -> bool:
+    """Check whether an error means that MongoDB can't store the values.
+
+    Args:
+        exc: Error of an update.
+
+    Returns:
+        `False` for errors that may not occur again (e.g., missing rights).
+    """
+    if isinstance(exc, OperationFailure):
+        return exc.code in UNSTORABLE_CODES
+    return isinstance(exc, UNSTORABLE)
 
 
 def _store_run_log(
@@ -486,11 +504,15 @@ def _store_run_log(
     """
     try:
         return db_client.upsert_fields_in_root_object(root="run_log", **fields)
-    except UNSTORABLE:
+    except (OperationFailure, *UNSTORABLE) as error:
+        if not _is_unstorable(error):
+            raise
         for name, value in fields.items():
             try:
                 db_client.upsert_fields_in_root_object(root="run_log", **{name: value})
-            except UNSTORABLE as exc:
+            except (OperationFailure, *UNSTORABLE) as exc:
+                if not _is_unstorable(exc):
+                    raise
                 # not the message, which may hold values
                 logger.warning(
                     "[%s] Field '%s' of the run log can't be stored: %s",

@@ -13,7 +13,7 @@ from foca import get_collection
 from foca.testing import Client
 from kombu.exceptions import OperationalError
 from pymongo.collection import Collection
-from pymongo.errors import AutoReconnect, DocumentTooLarge
+from pymongo.errors import AutoReconnect, DocumentTooLarge, OperationFailure
 import pytest
 
 from pro_wes.celery_worker import celery
@@ -718,6 +718,94 @@ def test_run_log_not_storable(
     )
     assert "'task_logs' of the run log can't be stored: DocumentTooLarge" in caplog.text
     assert "s3cret" not in caplog.text
+
+
+def test_run_log_of_task_without_hold(
+    runs: Collection[dict[str, Any]], wes: FakeWes, broker: FakeBroker
+) -> None:
+    """Tasks that lost their hold don't overwrite the run log."""
+    _store_run(runs, "RUNNING")
+    task__resume_tracking.run()
+    other = tracking.TrackingHold(collection=runs, task_id=TASK_ID, seconds=60)
+
+    def _get_run(**_kwargs: Any) -> dict[str, Any]:
+        """Have another task take the run and store a newer run log.
+
+        Args:
+            **_kwargs: Arguments; ignored.
+
+        Returns:
+            An older run log.
+        """
+        _pass_time(runs)
+        assert other.take()
+        runs.update_one({}, {"$set": {"run_log.outputs": {"out": "new"}}})
+        return {"outputs": {"out": "old"}}
+
+    wes.get_run = _get_run  # type: ignore[method-assign]
+    broker.run_next()
+    # stopped before it requested a status
+    assert wes.requests == []
+    assert _run(runs)["run_log"]["outputs"] == {"out": "new"}
+    assert _run(runs)["tracking"]["holder"] == other.holder
+
+
+@pytest.mark.parametrize(
+    ("codes", "storable"),
+    [
+        ([10334], False),
+        ([15], False),
+        ([52], False),
+        ([13], True),
+        ([None], True),
+        # all fields at once, then the first one
+        ([10334, 13], True),
+    ],
+)
+def test_run_log_refused_by_server(
+    runs: Collection[dict[str, Any]],
+    wes: FakeWes,
+    broker: FakeBroker,
+    monkeypatch: pytest.MonkeyPatch,
+    codes: list[int | None],
+    storable: bool,
+) -> None:
+    """Fields are left out only if the server refuses their values.
+
+    After other errors (e.g., missing rights), tracking is queued again.
+    """
+    _store_run(runs, "RUNNING")
+    task__resume_tracking.run()
+    wes.states = [State.COMPLETE]
+    wes.logs = [{"outputs": {"out": 1}}]
+
+    def _refuse(*_args: Any, **_kwargs: Any) -> None:
+        """Refuse an update.
+
+        Args:
+            *_args: Positional arguments; ignored.
+            **_kwargs: Keyword arguments; ignored.
+
+        Raises:
+            OperationFailure: Always.
+        """
+        code = codes.pop(0) if len(codes) > 1 else codes[0]
+        raise OperationFailure("refused", code)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(DbDocumentConnector, "upsert_fields_in_root_object", _refuse)
+        if storable:
+            with pytest.raises(OperationFailure):
+                broker.run_next()
+        else:
+            broker.run_next()
+    assert "outputs" not in _run(runs)["run_log"]
+    assert (_run(runs)["tracking"]["due"] is not None) is storable
+    if storable:
+        _pass_time(runs)
+        assert task__resume_tracking.run() == 1
+        broker.run_next()
+        assert _run(runs)["run_log"]["outputs"] == {"out": 1}
 
 
 def test_worker_looks_for_due_runs(

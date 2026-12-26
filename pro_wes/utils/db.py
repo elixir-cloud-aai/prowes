@@ -7,7 +7,7 @@ from typing import Any
 from pymongo.collection import Collection, ReturnDocument
 
 from pro_wes.ga4gh.wes.models import STORED_CONTEXT, DbDocument, State
-from pro_wes.utils.tracking import ENDED, queued
+from pro_wes.utils.tracking import ENDED, TrackingTakenOver, queued
 
 logger = logging.getLogger(__name__)
 
@@ -19,8 +19,8 @@ class DbDocumentConnector:
         collection: Database collection.
         task_id: Celery task identifier.
         holder: Holder of the run (cf. :py:mod:`pro_wes.utils.tracking`), for
-            the task that tracks it: run states are then only stored as long
-            as it holds the run. By default, they are always stored.
+            the task that tracks it: run states and logs are then only stored
+            as long as it holds the run. By default, they are always stored.
     """
 
     def __init__(
@@ -132,11 +132,8 @@ class DbDocumentConnector:
                 `SYSTEM_ERROR`.
             **fields: Further fields to set.
         """
-        query = {"task_id": self.task_id}
-        if self.holder is not None:
-            query["tracking.holder"] = self.holder
         result = self.collection.update_one(
-            query,
+            self._query(),
             {
                 "$set": {
                     "run_log.state": state,
@@ -154,6 +151,17 @@ class DbDocumentConnector:
             return
         logger.info("[%s] %s", self.task_id, state)
 
+    def _query(self) -> dict[str, Any]:
+        """Get the filter of updates by the holder of the run, if there is one.
+
+        Returns:
+            The filter.
+        """
+        query = {"task_id": self.task_id}
+        if self.holder is not None:
+            query["tracking.holder"] = self.holder
+        return query
+
     def upsert_fields_in_root_object(
         self,
         root: str,
@@ -169,13 +177,17 @@ class DbDocumentConnector:
             Updated document.
 
         Raises:
+            pro_wes.utils.tracking.TrackingTakenOver: Another task holds the
+                run by now (cf. `holder`); nothing is stored.
             ValueError: The updated document does not conform to the schema.
         """
         document_unvalidated = self.collection.find_one_and_update(
-            {"task_id": self.task_id},
+            self._query(),
             {"$set": {".".join([root, key]): value for (key, value) in kwargs.items()}},
             return_document=ReturnDocument.AFTER,
         )
+        if self.holder is not None and document_unvalidated is None:
+            raise TrackingTakenOver
         return self._validated(document_unvalidated)
 
     def _validated(self, document: Mapping[str, Any] | None) -> DbDocument:
