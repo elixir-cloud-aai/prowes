@@ -25,7 +25,11 @@ security:
 custom:
   post_runs:
     polling_wait: 1
+    # Short, so that runs whose worker was killed are soon tracked on
+    timeout_post: 5
   wes:
+    retry:
+      max_backoff: 1
     client_credentials:
       issuer: https://fake-wes/oidc/
       audience_parameter: audience
