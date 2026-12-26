@@ -11,7 +11,11 @@
 # must match); proWES gets its own tokens there too (client credentials
 # grant, `custom.wes.client_credentials`, with the client of `compose.yaml`),
 # one for each fake WES (`audience_parameter`: their URLs), as their WES API
-# accepts only those (`auth: client_credentials`, the default)
+# accepts only those (`auth: client_credentials`, the default). The public URL
+# of proWES is that of the port that Compose publishes (`docker-compose.yaml`),
+# so that run logs have the URL of their tasks (`task_logs_url`)
+server:
+  public_url: http://localhost:8090
 security:
   auth:
     issuers:

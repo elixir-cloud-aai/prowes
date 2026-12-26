@@ -279,9 +279,8 @@ Error responses are problem details (`title`, `status` and `detail`, as
 The served specification declares them too: schema `ProblemDetails`
 replaces `ErrorResponse` (`msg`, `status_code`) in all error responses,
 and `400` (endpoints of a run), `409` (`POST /runs/{run_id}/cancel`),
-`413`, `415` and `503` (`POST /runs`) and `501` (task endpoints) are
-declared. Clients generated from the specification of earlier versions need
-to be generated again.
+`413`, `415` and `503` (`POST /runs`) are declared. Clients generated from
+the specification of earlier versions need to be generated again.
 
 Bad requests that got `500` before get `400` or `415` now: run requests
 that aren't forms (e.g., JSON) get `415 Unsupported Media Type`,
@@ -382,18 +381,21 @@ default command (Gunicorn, see above).
 
 Images of commits on `dev` are tagged `dev` and `sha-<commit>` (the full
 commit hash), and are scanned, signed and attested (see [Verifying
-images](operations.md#verifying-images)); `latest` and tags by date
-(`YYYYMMDD`) are no longer pushed for them. `latest` keeps the last image
-pushed that way until the first release
-([#116](https://github.com/elixir-cloud-aai/prowes/issues/116)), from which
-on it points to the newest release. Deployments that pull `latest` to follow
-`dev` (e.g., releases of the legacy Helm chart, whose default was
-`elixircloud/prowes:latest`, with `imagePullPolicy: Always`) need to pull
-`dev` instead (the default of the rebuilt chart, see [Helm
-chart](#helm-chart-breaking)), or better an existing `sha-<commit>` tag,
-which never moves (commits that a newer push overtook before their image was
-published have none). The tag `dev` exists from the first commit published
-this way.
+images and charts](operations.md#verifying-images-and-charts));
+tags by date (`YYYYMMDD`) are no longer pushed, and `latest` no longer
+follows `dev`. Releases are tagged with their version (`X.Y.Z`), and
+`latest` moves to the highest final release (never to a pre-release; see
+[Versioning and releases](development.md#versioning-and-releases)); until
+this release, it keeps the last image pushed the old way. **Deployments
+that pull `latest`** (e.g., releases of the legacy Helm chart, whose
+default was `elixircloud/prowes:latest`, with `imagePullPolicy: Always`)
+get this release's image on their next restart, with the changes above:
+replace them before (see [Helm chart](#helm-chart-breaking)), and pin a
+release (`X.Y.Z`) rather than `latest`, or, to follow `dev`, `dev` (the
+default of the rebuilt chart, see [Helm chart](#helm-chart-breaking)) or
+better an existing `sha-<commit>` tag, which never moves (commits that a
+newer push overtook before their image was published have none). The tag
+`dev` exists from the first commit published this way.
 
 ### Docker Compose
 
@@ -478,7 +480,12 @@ proWES serves WES 1.1.0 instead of 1.0.1 (see [API](api.md#wes-110)):
   The example of the Helm chart's `config` (`deployment/values.yaml`) has
   the new form.
 - `GET /runs/{run_id}/tasks` and `GET /runs/{run_id}/tasks/{task_id}` are
-  part of the specification and answer `501 Not Implemented` for now.
+  served: read at WES instances of WES 1.1, else from the stored task logs
+  (see [Tasks](api.md#tasks)). Task logs of runs tracked from now on keep
+  the `id` and `tes_uri` of the WES instance; run logs get `task_logs_url`
+  where `server.public_url` is set (for every run). Runs
+  stored by earlier versions need no migration: their task logs, without
+  identifiers, get their positions as identifiers.
 - `workflow_engine` and `workflow_engine_version` in `POST /runs` are
   stored and forwarded to WES instances of WES 1.1 only (see [WES
   versions](wes-versions.md#routing)); empty fields choose no engine, as
