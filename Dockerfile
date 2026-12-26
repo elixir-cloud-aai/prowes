@@ -10,29 +10,33 @@ FROM ghcr.io/astral-sh/uv:0.13.12@sha256:9a080616fc96583cc7014041433121eec66b0e0
 ## `pyproject.toml`), with the FOCA release that `uv.lock` locks
 ## (`scripts/image_requirements.py` checks it). Pinned by digest, so that
 ## rebuilds (e.g., of a release) use the same base image (except for the
-## system packages upgraded below while foca#850 is open); Dependabot updates
+## system packages upgraded below); Dependabot updates
 ## the tag and digest together (`.github/dependabot.yml`). It runs as the
 ## non-root user 1000, with `/app` as working directory
 FROM elixircloud/foca:0.23.0-py3.13@sha256:a3b53a07399a1e6c8d9ea192f6b6cd6b16db18d10cf10d29aa4cd4d2faec5057 AS base
 ## The pinned base image has a vulnerable OpenSSL (3.5.9: CVE-2026-107494,
-## CVE-2026-124709; fixed by 3.5.10) and glibc (2.41-12+deb13u5; fixed by
-## 2.41-12+deb13u6), both fixed in `trixie-security`, which no FOCA image
-## has yet (elixir-cloud-aai/foca#850). These packages are thus the newest of
+## CVE-2026-124709; fixed by 3.5.10), glibc (2.41-12+deb13u5; fixed by
+## 2.41-12+deb13u6) and shadow (`login.defs` and `passwd`
+## 1:4.17.4-2+deb13u1: CVE-2026-150246; fixed by 1:4.17.5-0+deb13u1), all
+## fixed in Debian, which no FOCA 0.23 image has (elixir-cloud-aai/foca#850;
+## elixir-cloud-aai/prowes#219). These packages are thus the newest of
 ## build time, not those of the pinned image: the upgrade (and its test,
-## `test_base_stage_upgrades_openssl_glibc`) can go with the move to a FOCA
-## image that has the fixes. Without prompts: configuration files modified in
-## the base image keep their version, as in FOCA's own upgrade step. The
-## build fails unless the fixed versions (or later ones) are installed, e.g.,
-## if the configured archives don't offer them
+## `test_base_stage_upgrades_os_packages`) can go with the move to a FOCA
+## release image that has the fixes. Without prompts: configuration files
+## modified in the base image keep their version, as in FOCA's own upgrade
+## step. The build fails unless the fixed versions (or later ones) are
+## installed, e.g., if the configured archives don't offer them
 USER root
 RUN apt-get update --error-on=any \
   && DEBIAN_FRONTEND=noninteractive \
     apt-get install -y --no-install-recommends --only-upgrade \
       -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
-      libssl3t64 openssl openssl-provider-legacy libc6 libc-bin \
+      libssl3t64 openssl openssl-provider-legacy libc6 libc-bin login.defs passwd \
   && rm -rf /var/lib/apt/lists/* \
   && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libssl3t64)" ge 3.5.10-1~deb13u1 \
-  && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libc6)" ge 2.41-12+deb13u6
+  && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libc6)" ge 2.41-12+deb13u6 \
+  && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' login.defs)" ge 1:4.17.5-0+deb13u1 \
+  && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' passwd)" ge 1:4.17.5-0+deb13u1
 USER 1000
 
 ##### BUILD #####
