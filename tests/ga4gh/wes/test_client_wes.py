@@ -22,6 +22,7 @@ import socket
 import ssl
 import threading
 import time
+from traceback import format_exception
 from typing import Any
 
 from foca.plugins.backends import NO_CREDENTIALS, Credentials, clear_caches, registry
@@ -373,7 +374,7 @@ def test_valid_response(
 )
 def test_default_timeout(call: Call) -> None:
     """Requests without a timeout get the client's (`custom.defaults.timeout`)."""
-    http = FakeHttp(body=ERROR, status=404)
+    http = FakeHttp(body={**SERVICE_INFO, "run_id": RUN_ID, "state": "RUNNING"})
     client = _client(http)
     client.timeout = 7
     call(client)
@@ -418,6 +419,45 @@ def test_invalid_response(call: Call, body: Any) -> None:
     """Responses that are neither valid nor errors raise `ValueError`."""
     with pytest.raises(ValueError, match="invalid response"):
         call(_client(FakeHttp(body=body)))
+
+
+@pytest.mark.usefixtures("foca_app")
+@VALIDATED
+@pytest.mark.parametrize("status", [400, 403, 404, 500, 503])
+@pytest.mark.parametrize("error", ["problem details", "no JSON", "valid", "other"])
+def test_error_status(
+    call: Call,
+    method: str,
+    url: str,
+    body: dict[str, Any],
+    model: type[Any],
+    status: int,
+    error: str,
+) -> None:
+    """The HTTP status tells errors, whatever the body (#223)."""
+    bodies: dict[str, Any] = {
+        "problem details": {"title": "Refused", "status": status, "detail": "x"},
+        "no JSON": b"<html>",
+        # a valid response of the operation
+        "valid": body,
+        # a WES error of another status
+        "other": {"msg": "refused", "status_code": 418},
+    }
+    response = call(_client(FakeHttp(body=bodies[error], status=status)))
+    assert isinstance(response, ErrorResponse)
+    assert response.status_code == status
+
+
+@pytest.mark.usefixtures("foca_app")
+@VALIDATED_CALLS
+def test_invalid_response_not_echoed(call: Call) -> None:
+    """Errors on invalid responses hold status, type and size, not the body."""
+    body = {"run_id": ["s3cret"], "runs": "s3cret"}
+    with pytest.raises(ValueError, match="invalid response") as info:
+        call(_client(FakeHttp(body=body, status=201)))
+    assert "status 201" in str(info.value)
+    assert f"{len(json.dumps(body))} bytes" in str(info.value)
+    assert "s3cret" not in "".join(format_exception(info.value))
 
 
 @pytest.mark.usefixtures("foca_app")
@@ -482,10 +522,11 @@ def test_redirect_fails(call: Call, status: int) -> None:
 
 @pytest.mark.usefixtures("foca_app")
 @ALL_OPERATIONS
-def test_no_json(call: Call) -> None:
+@pytest.mark.parametrize("body", [b"<html>", b"[" * 200_000], ids=["html", "nested"])
+def test_no_json(call: Call, body: bytes) -> None:
     """Responses that are no JSON: the WES instance may have processed them."""
     with pytest.raises(EngineOutcomeUnknown, match="no JSON") as info:
-        call(_client(FakeHttp(body=b"<html>")))
+        call(_client(FakeHttp(body=body)))
     assert info.value.reason == "invalid_json"
 
 
@@ -574,8 +615,73 @@ def test_post_run_invalid_form_data() -> None:
     """Invalid form data raise `ValueError` without sending a request."""
     http = FakeHttp(body={"run_id": RUN_ID})
     form_data = {key: FORM_DATA[key] for key in FORM_DATA if key != "workflow_url"}
-    with pytest.raises(ValueError, match="invalid form data"):
+    form_data["workflow_params"] = "s3cret"
+    with pytest.raises(ValueError, match="invalid form data") as info:
         _client(http).post_run(form_data=form_data)
+    assert "s3cret" not in "".join(format_exception(info.value))
+    assert http.calls == []
+
+
+@pytest.mark.usefixtures("foca_app")
+@pytest.mark.parametrize("run_id", ["", ".", "..", "\ud800"])
+def test_post_run_unusable_run_id(run_id: str) -> None:
+    """Run identifiers that would address other resources are refused (#223)."""
+    with pytest.raises(ValueError, match="invalid response"):
+        _client(FakeHttp(body={"run_id": run_id})).post_run(form_data=FORM_DATA)
+
+
+# Requests for a run: call with the run identifier, and suffix of the path
+RUN_CALLS = pytest.mark.parametrize(
+    ("call", "suffix"),
+    [
+        (lambda client, run_id: client.get_run(run_id=run_id), ""),
+        (lambda client, run_id: client.get_run_status(run_id=run_id), "/status"),
+        (lambda client, run_id: client.cancel_run(run_id=run_id), "/cancel"),
+        (
+            lambda client, run_id: client.list_tasks(run_id=run_id, page_size=1),
+            "/tasks?page_size=1",
+        ),
+        (
+            lambda client, run_id: client.get_task(run_id=run_id, task_id="T1"),
+            "/tasks/T1",
+        ),
+    ],
+    ids=["get_run", "get_run_status", "cancel_run", "list_tasks", "get_task"],
+)
+
+
+@pytest.mark.usefixtures("foca_app")
+@RUN_CALLS
+def test_run_id_escaped(call: Callable[[WesClient, str], Any], suffix: str) -> None:
+    """Run identifiers stay one segment of the path (#223).
+
+    Args:
+        call: Request for a run.
+        suffix: Suffix of its path.
+    """
+    body = {"run_id": RUN_ID, "state": "RUNNING", "id": "T1", "name": "T1"}
+    http = FakeHttp(body=body)
+    call(_client(http), "../../admin?x=1#y")
+    assert http.calls[0]["url"] == (f"{URL}/runs/..%2F..%2Fadmin%3Fx%3D1%23y{suffix}")
+
+
+@pytest.mark.usefixtures("foca_app")
+@RUN_CALLS
+@pytest.mark.parametrize("run_id", ["", ".", ".."])
+def test_unusable_run_id_not_sent(
+    call: Callable[[WesClient, str], Any], suffix: str, run_id: str
+) -> None:
+    """Runs stored with unusable identifiers get no requests (#223).
+
+    Args:
+        call: Request for a run.
+        suffix: Suffix of its path.
+        run_id: Run identifier that would address another resource.
+    """
+    http = FakeHttp(body={"run_id": RUN_ID})
+    with pytest.raises(EngineRequestNotSent) as info:
+        call(_client(http), run_id)
+    assert info.value.reason == "invalid_request"
     assert http.calls == []
 
 
@@ -597,6 +703,14 @@ def test_get_run_no_object(body: Any) -> None:
     """Run logs that are no JSON object raise `EngineUnavailable`."""
     with pytest.raises(EngineUnavailable, match="no JSON object"):
         _client(FakeHttp(body=body)).get_run(run_id=RUN_ID)
+
+
+@pytest.mark.usefixtures("foca_app")
+def test_get_run_error_status() -> None:
+    """Error responses are no run logs, whatever their body (#223)."""
+    http = FakeHttp(body={"run_id": RUN_ID, "outputs": {}}, status=404)
+    with pytest.raises(EngineUnavailable, match="status 404"):
+        _client(http).get_run(run_id=RUN_ID)
 
 
 @pytest.mark.usefixtures("foca_app")

@@ -552,6 +552,17 @@ submitted without a token, which WES instances that check tokens rejected
 as an invalid token), and headers of one request to the remote WES no
 longer stick to later ones (e.g., a `Content-Type`).
 
+The HTTP status of the answer of the WES instance to `POST /runs` now
+decides whether it accepted the run (before: an answer of an error status
+with a `run_id` counted as success). Errors other than `400`, `401` and `403`
+get `500` "The remote WES service answered with an error." (before: "An
+unexpected error occurred.", or "Could not reach remote WES service." if the
+answer was no JSON), and successful answers without a usable run
+identifier get `500` "The remote WES service sent an invalid response." and
+set the run to `SYSTEM_ERROR` (before: the run stayed `UNKNOWN`). Runs that
+earlier versions left `UNKNOWN` without an identifier of the remote run
+(`wes_endpoint.run_id`) stay so.
+
 Runs whose document has no identifier of the remote run are set to
 `SYSTEM_ERROR` when the Celery worker fails to track them (before: they
 stayed `INITIALIZING`).

@@ -306,8 +306,13 @@ def test_track_run_unlisted_backend(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.usefixtures("run")
-def test_track_run_invalid_log(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Invalid fields of remote run logs are left out; tracking goes on."""
+def test_track_run_invalid_log(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Invalid fields of remote run logs are left out; tracking goes on.
+
+    They are logged without their values.
+    """
     _fake_remote(monkeypatch, [RunStatus(run_id=REMOTE_RUN_ID, state=State.COMPLETE)])
     monkeypatch.setattr(
         WesClient,
@@ -318,6 +323,8 @@ def test_track_run_invalid_log(monkeypatch: pytest.MonkeyPatch) -> None:
         },
     )
     assert _track() == TASK_ID
+    assert "Invalid field 'task_logs'" in caplog.text
+    assert "1700000000" not in caplog.text
     document = _stored()
     assert document["run_log"]["state"] == "COMPLETE"
     assert document["run_log"]["outputs"] == {"out": 1}
@@ -447,6 +454,24 @@ def test_track_run_invalid_status(monkeypatch: pytest.MonkeyPatch) -> None:
         _track()
     assert _stored()["run_log"]["state"] == "SYSTEM_ERROR"
     assert _stored()["system_error_by_prowes"] is True
+
+
+@pytest.mark.usefixtures("run")
+def test_track_run_unusable_remote_run_id() -> None:
+    """Runs stored with an unusable remote identifier fail with `SYSTEM_ERROR`.
+
+    E.g., by an earlier version; nothing is sent.
+    """
+    get_collection(RUN_DB, RUN_COLLECTION).update_one(
+        {"task_id": TASK_ID}, {"$set": {"wes_endpoint.run_id": ".."}}
+    )
+    task__track_run_progress.push_request(id=TASK_ID)
+    try:
+        with pytest.raises(EngineRequestNotSent):
+            task__track_run_progress.run(**{**TASK_KWARGS, "remote_run_id": ".."})
+    finally:
+        task__track_run_progress.pop_request()
+    assert _stored()["run_log"]["state"] == "SYSTEM_ERROR"
 
 
 @pytest.mark.usefixtures("run")

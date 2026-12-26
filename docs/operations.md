@@ -62,9 +62,13 @@ instances](access-control.md#credentials-of-wes-instances)). The worker logs fai
 the error: `EngineOutcomeUnknown` if the WES instance may have got the
 request, `EngineRequestNotSent` if it certainly didn't, each caused by the
 error of the guarded client that names the cause. After
-`EngineOutcomeUnknown` on `POST /runs` (e.g., a timeout, a redirect or an
-answer that is no JSON), the run is `SYSTEM_ERROR` in proWES, but the WES
-instance may still have created and run it.
+`EngineOutcomeUnknown` on `POST /runs` (e.g., a timeout, a redirect or a
+`2xx` answer that is no JSON), the run is `SYSTEM_ERROR` in proWES, but the
+WES instance may still have created and run it. The same holds after the
+error "sent an invalid response to workflow run" (a `2xx` answer without a
+usable run identifier). After "answered workflow run ... with status ...",
+the WES instance refused the run, except for `502`, `503` and `504`, which
+gateways in front of it may send after it got the run.
 
 ## Database indexes
 

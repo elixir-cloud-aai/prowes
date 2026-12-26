@@ -43,7 +43,7 @@ class DbDocumentConnector:
             Instance of `pro_wes.ga4gh.wes.models.DbDocument` associated with
                 the task.
 
-        Raise:
+        Raises:
             ValueError: Returned document does not conform to schema.
         """
         if projection is None:
@@ -53,15 +53,7 @@ class DbDocumentConnector:
             filter={"task_id": self.task_id},
             projection=projection,
         )
-        try:
-            document: DbDocument = DbDocument.model_validate(
-                document_unvalidated, context=STORED_CONTEXT
-            )
-        except Exception as exc:
-            raise ValueError(
-                f"Database document does not conform to schema: {document_unvalidated}"
-            ) from exc
-        return document
+        return self._validated(document_unvalidated)
 
     def update_run_state(
         self,
@@ -126,18 +118,34 @@ class DbDocumentConnector:
 
         Returns:
             Updated document.
+
+        Raises:
+            ValueError: The updated document does not conform to the schema.
         """
         document_unvalidated = self.collection.find_one_and_update(
             {"task_id": self.task_id},
             {"$set": {".".join([root, key]): value for (key, value) in kwargs.items()}},
             return_document=ReturnDocument.AFTER,
         )
+        return self._validated(document_unvalidated)
+
+    def _validated(self, document: Mapping[str, Any] | None) -> DbDocument:
+        """Validate a document as read from the database.
+
+        Args:
+            document: Document, or `None` if there is none.
+
+        Returns:
+            The document as model.
+
+        Raises:
+            ValueError: The document is missing or does not conform to the
+                schema; the message, which is logged, names the task, not the
+                values of the document (e.g., workflow parameters).
+        """
         try:
-            document: DbDocument = DbDocument.model_validate(
-                document_unvalidated, context=STORED_CONTEXT
-            )
+            return DbDocument.model_validate(document, context=STORED_CONTEXT)
         except Exception as exc:
             raise ValueError(
-                f"Database document does not conform to schema: {document_unvalidated}"
+                f"Database document of task {self.task_id} does not conform to schema"
             ) from exc
-        return document

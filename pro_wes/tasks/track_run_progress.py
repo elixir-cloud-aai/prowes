@@ -19,6 +19,7 @@ from pro_wes.exceptions import (
 )
 from pro_wes.ga4gh.wes.client_wes import WesClient
 from pro_wes.ga4gh.wes.models import (
+    HIDE_INPUT,
     DbDocument,
     Log,
     RunStatus,
@@ -297,9 +298,9 @@ def _stored_state_is_finished(db_client: DbDocumentConnector) -> bool:
 # `pro_wes.ga4gh.wes.models.RunLog`); other fields (e.g., those of later WES
 # versions) are left out
 RUN_LOG_FIELDS: dict[str, TypeAdapter[Any]] = {
-    "outputs": TypeAdapter(dict[str, Any] | None),
-    "run_log": TypeAdapter(Log | None),
-    "task_logs": TypeAdapter(list[TaskLog | Log] | None),
+    "outputs": TypeAdapter(dict[str, Any] | None, config=HIDE_INPUT),
+    "run_log": TypeAdapter(Log | None, config=HIDE_INPUT),
+    "task_logs": TypeAdapter(list[TaskLog | Log] | None, config=HIDE_INPUT),
 }
 
 # Fields of `TaskLog` that task logs keep where they are strings, also if
