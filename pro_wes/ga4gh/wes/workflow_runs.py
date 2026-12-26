@@ -50,7 +50,7 @@ from pro_wes.exceptions import (
     WesEndpointProblem,
 )
 from pro_wes.ga4gh.wes.backends import find_backend
-from pro_wes.ga4gh.wes.client_wes import DOT_SEGMENTS, WesClient
+from pro_wes.ga4gh.wes.client_wes import DOT_SEGMENTS, WesClient, is_usable
 from pro_wes.ga4gh.wes.models import (
     HIDE_INPUT,
     STORED_CONTEXT,
@@ -737,9 +737,11 @@ class WorkflowRuns:
                 # the timeout, for which the client also raises `ValueError`,
                 # are validated already
                 logger.error(
-                    "WES instance at %s sent an invalid response to workflow run '%s'.",
+                    "WES instance at %s sent an invalid response to workflow run"
+                    " '%s': %s",
                     wes_client.url,
                     run_id,
+                    exc,
                 )
                 db_connector.set_system_error()
                 raise EngineInvalidResponse from exc
@@ -1357,9 +1359,8 @@ class WorkflowRuns:
             or not host
             or not isinstance(base_path, str)
             or not isinstance(remote_run_id, str)
-            or not remote_run_id
-            # as path segments, they would address other resources there
-            or remote_run_id in DOT_SEGMENTS
+            # e.g., it would address another resource there
+            or not is_usable(remote_run_id)
             or version < TASKS_VERSION
             # no longer listed: proWES has no credentials for it
             or find_backend(host) is None

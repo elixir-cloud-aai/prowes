@@ -1552,7 +1552,9 @@ ERROR_BODIES: dict[str, Any] = {
 }
 
 
-@pytest.mark.parametrize(
+# Errors of the remote WES, with the problem details that proWES answers with:
+# the same for new runs and cancellations
+REMOTE_ERROR_CASES = pytest.mark.parametrize(
     ("remote", "expected"),
     [
         *(
@@ -1562,6 +1564,9 @@ ERROR_BODIES: dict[str, Any] = {
         *((status, REMOTE_REFUSED) for status in (404, 409, 500, 502, 503)),
     ],
 )
+
+
+@REMOTE_ERROR_CASES
 @pytest.mark.parametrize("body", ERROR_BODIES.values(), ids=ERROR_BODIES.keys())
 def test_cancel_run_remote_error(
     foca_client: Client,
@@ -1615,16 +1620,7 @@ def test_cancel_run_remote_invalid_response(
     assert _stored(mongodb)["run_log"]["state"] == "RUNNING"
 
 
-@pytest.mark.parametrize(
-    ("remote", "expected"),
-    [
-        *(
-            (status, {**problem, "status": status})
-            for status, problem in PASSED_ON_PROBLEMS.items()
-        ),
-        *((status, REMOTE_REFUSED) for status in (404, 409, 500, 502, 503)),
-    ],
-)
+@REMOTE_ERROR_CASES
 @pytest.mark.parametrize("body", ERROR_BODIES.values(), ids=ERROR_BODIES.keys())
 def test_post_run_remote_error(
     foca_client: Client,
@@ -1683,15 +1679,44 @@ def test_post_run_remote_invalid_response(
     }
     assert _stored(mongodb)["run_log"]["state"] == "SYSTEM_ERROR"
     assert not queued
+    (message,) = (
+        message
+        for message in caplog.messages
+        if "sent an invalid response to workflow run" in message
+    )
+    assert "status 200" in message
     assert "s3cret" not in caplog.text
 
 
-@pytest.mark.parametrize("path", ["", "/tasks"], ids=["run log", "tasks"])
+def test_post_run_remote_no_json(
+    foca_client: Client,
+    monkeypatch: pytest.MonkeyPatch,
+    mongodb: MongoClient[dict[str, Any]],
+    queued: list[dict[str, Any]],
+) -> None:
+    """Successful responses that are no JSON: `SYSTEM_ERROR`, not tracked."""
+    _answer(monkeypatch, 200, b"<html>")
+    response = _post_run(foca_client, RUN_REQUEST)
+    assert response.status_code == 500
+    assert response.json()["detail"] == "Could not reach remote WES service."
+    assert _stored(mongodb)["run_log"]["state"] == "SYSTEM_ERROR"
+    assert not queued
+
+
+@pytest.mark.parametrize(
+    ("path", "message"),
+    [
+        ("", "Run log of run 'RUNNIN' doesn't conform to its model."),
+        ("/tasks", "Task logs of run 'RUNNIN' don't conform to their model."),
+    ],
+    ids=["run log", "tasks"],
+)
 def test_invalid_stored_run_not_logged(
     foca_client: Client,
     mongodb: MongoClient[dict[str, Any]],
     caplog: pytest.LogCaptureFixture,
     path: str,
+    message: str,
 ) -> None:
     """Stored runs that don't conform to their model aren't logged (#223)."""
     _insert_running(mongodb)
@@ -1703,7 +1728,7 @@ def test_invalid_stored_run_not_logged(
     )
     response = foca_client.get(f"{BASE_PATH}/runs/RUNNIN{path}")
     assert response.status_code == 500
-    assert "conform to their model" in caplog.text or "its model" in caplog.text
+    assert message in caplog.text
     assert "s3cret" not in caplog.text
 
 

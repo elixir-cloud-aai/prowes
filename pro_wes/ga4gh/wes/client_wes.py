@@ -346,7 +346,7 @@ class WesClient:
             ValueError: The form data does not conform to the expected schema
                 (nothing is sent), or a response of `2xx` status is no
                 `RunId`, or one with an identifier that can't address the run
-                (cf. `_is_usable()`).
+                (cf. `is_usable()`).
         """
         try:
             RunRequest(**form_data)
@@ -358,19 +358,19 @@ class WesClient:
             ("workflow_attachment", attachment) for attachment in attachments or ()
         )
         data, content_type = encode_multipart_formdata(fields)
-        answer = _parse(
-            self._send(
-                "POST",
-                "/runs",
-                timeout=timeout,
-                data=data,
-                content_type=content_type,
-                deadline=deadline,
-            ),
-            RunId,
+        response = self._send(
+            "POST",
+            "/runs",
+            timeout=timeout,
+            data=data,
+            content_type=content_type,
+            deadline=deadline,
         )
-        if isinstance(answer, RunId) and not _is_usable(answer.run_id):
-            raise ValueError("invalid response: unusable run identifier")
+        answer = _parse(response, RunId)
+        if isinstance(answer, RunId) and not is_usable(answer.run_id):
+            raise ValueError(
+                f"invalid response: unusable run identifier (status {response.status})"
+            )
         return answer
 
     def get_runs(
@@ -825,7 +825,7 @@ def _segment(value: str) -> str:
     return quote(value, safe="")
 
 
-def _is_usable(run_id: str) -> bool:
+def is_usable(run_id: str) -> bool:
     """Tell whether an identifier can address a run of a WES instance.
 
     Args:
@@ -858,10 +858,10 @@ def _run_path(run_id: str) -> str:
 
     Raises:
         pro_wes.exceptions.EngineRequestNotSent: The identifier can't address
-            a run (cf. `_is_usable()`; e.g., stored by an earlier version);
+            a run (cf. `is_usable()`; e.g., stored by an earlier version);
             reason `invalid_request`.
     """
-    if not _is_usable(run_id):
+    if not is_usable(run_id):
         raise EngineRequestNotSent(
             "run identifier of the WES instance can't address a run",
             reason="invalid_request",

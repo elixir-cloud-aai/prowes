@@ -281,7 +281,7 @@ the runs in each state (`system_state_counts`).
 | `CANCELING` | No | No | Stored as reported; tracking goes on |
 | `COMPLETE` | Yes | No | Stored; tracking ends |
 | `EXECUTOR_ERROR` | Yes | No | Stored; tracking ends |
-| `SYSTEM_ERROR` | Yes | If set by proWES and forwarded | Stored; tracking ends. Also set by proWES for runs it fails to forward or track (see [Run tracking](operations.md#run-tracking)) |
+| `SYSTEM_ERROR` | Yes | If set by proWES, and it knows the run's identifier at the WES instance | Stored; tracking ends. Also set by proWES for runs it fails to forward or track (see [Run tracking](operations.md#run-tracking)) |
 | `CANCELED` | Yes | No | Stored; tracking ends |
 | `PREEMPTED` | Yes | No | Stored; tracking ends (WES 1.1.0) |
 
@@ -316,8 +316,9 @@ WES instance, so proWES forwards its cancellation. The stored state stays
 outcome at the WES instance. proWES records which `SYSTEM_ERROR`s it set
 itself (`system_error_by_prowes` of the stored run); runs stored by earlier
 versions don't have that record, and their cancellations are refused, as
-are those of runs that failed before they were forwarded (e.g., the WES
-instance refused the run request).
+are those of runs without an identifier at the WES instance: runs that the
+WES instance refused or didn't get, and runs whose identifier proWES
+couldn't read from its answer (see [Errors](#errors)).
 
 proWES answers `200` with the run identifier only once the WES instance has
 accepted the cancellation. If it refuses it or can't be reached, proWES
@@ -342,8 +343,9 @@ Errors are sent as problem details ([RFC
 `status` and `detail`, as `application/json` (section `exceptions` of the
 configuration, see the [API reference](reference.md#errors)), as the
 served specification declares them (schema `ProblemDetails`), so that
-clients generated from it can read them. Requests with invalid fields also
-get `type`, `code` (`invalid-request`) and the invalid fields (`errors`).
+clients generated from it can read them. If proWES knows the invalid fields
+of a request, they are listed (`errors`), with `type` and `code`
+(`invalid-request`).
 For example, a run that doesn't exist:
 
 ```json
@@ -365,12 +367,20 @@ forms are answered to authenticated clients only.
 Errors of the WES instance when a run is forwarded become `400`, `401`,
 `403` or, for all others, `500` responses of proWES ("The remote WES service
 answered with an error."), and the run gets the state `SYSTEM_ERROR`. The
-HTTP status of its answer decides, whatever the body (e.g., problem details).
-A `2xx` answer without a usable run identifier becomes `500`, "The remote WES
-service sent an invalid response.", and the run gets the state
-`SYSTEM_ERROR`, too, although the WES instance may be executing it. So does a
-run whose workflow attachments can't be written to the storage of the runs
-(`500`, "Storage is not accessible."); it is not forwarded.
+HTTP status of its answer decides, whatever the body (for example, problem
+details). The run gets the state `SYSTEM_ERROR` in these cases, too:
+
+- The WES instance answers with `2xx` and JSON without a usable run
+  identifier: `500`, "The remote WES service sent an invalid response."
+- The WES instance can't be reached, or its answer can't be read (for
+  example, a timeout, or a `2xx` answer that is no JSON): `500`, "Could not
+  reach remote WES service."
+- The workflow attachments can't be written to the storage of the runs:
+  `500`, "Storage is not accessible."; the run is not forwarded.
+
+After an invalid answer or one that can't be read, the WES instance may be
+executing the run. proWES can't track or cancel it, as it doesn't know its
+identifier there; check the WES instance.
 
 Error responses of `POST /runs` for requests that proWES rejects (neither
 stored nor forwarded):
@@ -382,11 +392,11 @@ stored nor forwarded):
 | `415 Unsupported Media Type` | The body isn't a form: run requests are `multipart/form-data` (as in WES), or `application/x-www-form-urlencoded` if they have no workflow attachments; other media types (e.g., JSON) and bodies without a media type are refused |
 | `503 Service Unavailable` | No WES instance is available: none is configured (`custom.wes.backends`), or its registries list none (yet) (see [WES instances](configuration.md#wes-instances)) |
 
-The `detail` of most names the cause, with the invalid fields in `errors` if
-proWES knows them (e.g., unknown fields, tags that are too large). Missing
-fields and fields with invalid values (e.g., `workflow_params` that is no JSON
-object) only get "The request is malformed."; so do requests that the WES
-instance refuses with `400`. Credentials of URLs are never echoed.
+The `detail` of most names the cause, with `errors` for unknown fields, tags
+that are too large and `workflow_engine_version` without `workflow_engine`.
+Other missing fields and invalid values (for example, `workflow_params` that
+is no JSON object) only get "The request is malformed."; so do requests that
+the WES instance refuses with `400`. Credentials of URLs are never echoed.
 `POST /runs/{run_id}/cancel` refuses runs that aren't cancelable with `409
 Conflict` (see [Run states](#run-states)).
 Responses that don't conform to the specification (e.g., a
