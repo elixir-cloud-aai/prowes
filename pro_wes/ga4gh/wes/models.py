@@ -1,5 +1,6 @@
 """proWES schema models."""
 
+from datetime import datetime
 from enum import Enum, EnumMeta
 from json import JSONDecodeError, loads
 from typing import Any
@@ -502,6 +503,26 @@ class WesEndpoint(BaseModel):
     wes_version: str | None = None
 
 
+class Tracking(BaseModel):
+    """Who tracks a run, and until when (cf. :py:mod:`pro_wes.utils.tracking`).
+
+    Args:
+        due: Time (UTC) when tracking is to be queued again, unless the task
+            that holds the run postpones it; `None` once tracking has ended.
+        holder: Identifier of the hold of the task that tracks the run;
+            `None` if none does.
+
+    Attributes:
+        due: Time (UTC) when tracking is to be queued again, unless the task
+            that holds the run postpones it; `None` once tracking has ended.
+        holder: Identifier of the hold of the task that tracks the run;
+            `None` if none does.
+    """
+
+    due: datetime | None = None
+    holder: str | None = None
+
+
 class DbDocument(BaseModel):
     """Model for workflow run request database document.
 
@@ -512,6 +533,8 @@ class DbDocument(BaseModel):
             `SYSTEM_ERROR` (e.g., it lost track of the run), rather than the
             WES instance reporting it.
         task_id: Identifier of worker task.
+        tracking: Who tracks the run, and until when; `None` before it is
+            forwarded, and for runs stored by earlier versions.
         user_id: Identifier of resource owner.
         wes_endpoint: Information about the endpoint to where the run request
             was forwarded.
@@ -524,6 +547,8 @@ class DbDocument(BaseModel):
             `SYSTEM_ERROR` (e.g., it lost track of the run), rather than the
             WES instance reporting it.
         task_id: Identifier of worker task.
+        tracking: Who tracks the run, and until when; `None` before it is
+            forwarded, and for runs stored by earlier versions.
         user_id: Identifier of resource owner.
         wes_endpoint: Information about the endpoint to where the run request
             was forwarded.
@@ -534,6 +559,7 @@ class DbDocument(BaseModel):
     run_log: RunLog = RunLog()
     system_error_by_prowes: bool = False
     task_id: str | None = None
+    tracking: Tracking | None = None
     user_id: str | None = None
     work_dir: str | None = None
     wes_endpoint: WesEndpoint | None = None

@@ -118,7 +118,10 @@ its state and, once the run has finished, stores its outputs, its engine log
 and its task logs (see [Run tracking](operations.md#run-tracking)). `GET
 /runs/{run_id}` and `GET /runs/{run_id}/status` answer from the database;
 `POST /runs/{run_id}/cancel` forwards the cancellation to the WES instance
-if the run is cancelable (see [Run states](#run-states)).
+if the run is cancelable (see [Run states](#run-states)). The number of runs
+that are tracked at a time is limited (see [Number of tracked
+runs](operations.md#number-of-tracked-runs)): further runs, which the WES
+instances may already execute, stay `UNKNOWN` until others have finished.
 
 `GET /runs/{run_id}` returns the run request with `workflow_params`, `tags`
 and `workflow_engine_parameters` as JSON objects, as the WES specification
@@ -275,7 +278,7 @@ the runs in each state (`system_state_counts`).
 | --- | --- | --- | --- |
 | `UNKNOWN` | No | Once forwarded | Set when a run is stored, until the worker starts tracking it, or stored as reported; tracking goes on |
 | `QUEUED` | No | Yes | Stored as reported; tracking goes on |
-| `INITIALIZING` | No | Yes | Set when the worker starts tracking a run, or stored as reported; tracking goes on |
+| `INITIALIZING` | No | Yes | Set when the worker starts tracking an `UNKNOWN` run, or stored as reported; tracking goes on |
 | `RUNNING` | No | Yes | Stored as reported; tracking goes on |
 | `PAUSED` | No | Yes | Stored as reported; tracking goes on |
 | `CANCELING` | No | No | Stored as reported; tracking goes on |

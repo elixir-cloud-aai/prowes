@@ -52,8 +52,8 @@ to edit in the code.
 To run proWES from the source code, e.g., to debug it or to try changes
 without rebuilding the image, start the app and the Celery worker in the dev
 environment set up as above. They need MongoDB and RabbitMQ; without the
-broker, the app starts and serves the API, but `POST /runs` fails after it
-has forwarded the run to the remote WES, so that the run isn't tracked.
+broker, the app starts and serves the API, but runs are only tracked once
+the broker is available and a worker runs.
 
 1. Start MongoDB and RabbitMQ, e.g., those of Docker Compose, with their
    ports published on the host's loopback interface by a
@@ -242,8 +242,9 @@ instead of a real one. It creates runs, which proWES forwards to the fake
 WES, waits until the Celery worker has tracked them to their final state,
 and checks the run list, the run logs, the run status, the tasks of runs
 (read at the fake WES of WES 1.1.0, and from the stored task logs for the
-one of WES 1.0.1), the cancellation of a run and that the fake WES got the
-runs as sent. The fake WES is also the
+one of WES 1.0.1), the cancellation of a run, that a new Celery worker
+goes on tracking a run whose worker was killed, and that the fake WES got
+the runs as sent. The fake WES is also the
 identity provider whose access tokens proWES requires: the test checks that
 requests without a valid token are rejected and that users see only their
 own runs. It needs Docker Compose, curl and jq. Run it from the repository

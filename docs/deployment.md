@@ -128,7 +128,9 @@ provisions the database `runStore` only (set `config.db` for an external
 MongoDB), and for `PORT`, as the chart's port is 8080. Pods read the values
 of Secrets when they start: after changing a Secret (e.g., rotating the
 MongoDB or broker credentials), restart them, e.g., with `kubectl rollout
-restart deployment/<app> deployment/<app>-worker -n <namespace>`.
+restart deployment/<app> deployment/<app>-worker -n <namespace>`. Active
+runs are tracked on after a few minutes (see [Restarts of the
+worker](operations.md#restarts-of-the-worker)).
 
 ### Service info
 
@@ -313,6 +315,39 @@ config overlay, MongoDB credentials, `prowes.extraEnv` and security
 contexts, running `worker.command`. Without it (`worker.enabled: false`),
 runs are not tracked, unless a worker runs elsewhere, connected to the same
 broker and MongoDB.
+
+The number of runs that are tracked at a time, for all users together, is
+`worker.replicas` times the processes of each worker (`--concurrency` in
+`worker.command`): 10 by default. Further runs stay `UNKNOWN` in proWES
+until a process is free, also if they have finished at the WES instance.
+Raise the number of processes, or of replicas, to the number of runs that
+you expect to be active at a time, and `worker.resources` with the processes
+(see [Number of tracked runs](operations.md#number-of-tracked-runs)), for
+example, for 60 runs:
+
+```yaml
+worker:
+  replicas: 2
+  command:
+    - celery
+    - --app
+    - pro_wes.celery_worker
+    - worker
+    - --concurrency=30
+    - --task-events
+    - --loglevel=INFO
+  resources:
+    limits:
+      cpu: "1"
+      memory: 2Gi
+    requests:
+      cpu: 200m
+      memory: 2Gi
+```
+
+The worker's pods can be replaced while runs are active: other workers, or
+the new ones, track the runs on after a few minutes (see [Restarts of the
+worker](operations.md#restarts-of-the-worker)).
 
 The broker URL comes from the Secret `broker.existingSecret` (required),
 key `broker-url`, passed to the app, the worker and Flower as
@@ -539,9 +574,9 @@ from the legacy MongoDB pod) and import it into the new release's MongoDB
 with `mongorestore`, as the app user or root, into the database `runStore`.
 The workflow attachments of earlier runs (`/data`) are not needed once the
 runs have been forwarded. Uninstalling the legacy release also removes its
-broker and the queued tracking tasks: migrate when no runs are active, as
-the new worker doesn't resume tracking runs whose tasks were lost (their
-states stay as they were).
+broker and the queued tracking tasks; the new worker tracks imported runs
+that haven't ended when it starts, so import the database before you
+install the new release's worker, or restart the worker afterwards.
 
 ## Testing the chart
 

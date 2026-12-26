@@ -78,6 +78,10 @@ db:
             - keys:
                 user_id: 1
                 _id: -1
+            # Runs whose tracking workers queue again (see "Run tracking"
+            # in `docs/operations.md`)
+            - keys:
+                tracking.due: 1
 
 # API configuration
 # Cf. https://foca.readthedocs.io/en/latest/configuration/api/
@@ -135,6 +139,7 @@ jobs:
   backend: "rpc://"
   include:
     - pro_wes.tasks.track_run_progress
+    - pro_wes.tasks.queue_tracking
 
 # Service info (`GET /service-info`), served by FOCA: the fields of `service`
 # (the GA4GH service info and the WES fields, e.g., `workflow_type_versions`),

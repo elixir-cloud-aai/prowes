@@ -9,9 +9,12 @@ A deployment of proWES consists of:
   [API](api.md) and forwards runs to WES instances;
 - **the Celery worker** (`celery -A pro_wes.celery_worker worker`), from the
   same image, which tracks forwarded runs (see [Run
-  tracking](#run-tracking));
+  tracking](#run-tracking)), as many at a time as it has processes;
 - **MongoDB** (4.4 or later; Docker Compose runs 7.0), which stores the runs;
-- **RabbitMQ**, the broker between the app and the worker;
+- **RabbitMQ**, the broker between the app and the worker (4.3 or later;
+  earlier versions close the connection to a worker whose waiting tasks
+  aren't acknowledged within `consumer_timeout`, by default 30 minutes, so
+  raise that limit there);
 - **a volume for the storage of the runs** (`/data`), shared by the app and
   the worker, which holds the workflow attachments of each run.
 
@@ -36,6 +39,65 @@ takes longer get the state `SYSTEM_ERROR`, too, unless they have finished
 already (e.g., the limit is hit while the final run log is read). Runs
 that proWES sets to `SYSTEM_ERROR` this way may still run at the WES
 instance and can still be canceled (see [Run states](api.md#run-states)).
+
+Fields of a run log that MongoDB can't store (for example, as the run
+document would be larger than 16 MiB, or with integers above 64 bits) are
+left out, with a warning in the logs of the worker; the other fields are
+stored.
+
+### Number of tracked runs
+
+Each run occupies one process of a worker until it has a final state, so
+the number of runs that are tracked at a time, for all users together, is
+the number of workers times the processes of each (`--concurrency`; by
+default, the number of CPUs). Further runs are executed by the WES
+instances, but stay `UNKNOWN` in proWES, without outputs and logs, until a
+process is free. Therefore:
+
+- Provide at least as many processes as runs that you expect to be active at
+  a time, over all WES instances; runs that wait in the queue of a WES
+  instance count, too.
+- Each process takes about 20 to 30 MiB of memory, plus about 80 MiB for
+  each worker, and more while it reads large run logs (up to
+  `custom.wes.max_response_size`). Processes wait most of the time, so they
+  need little CPU time.
+- Set `custom.post_runs.timeout_job` if single runs must not occupy a
+  process for good (for example, if a WES instance never finishes them).
+
+With the Helm chart, set `worker.replicas` and `worker.command` (see [Celery
+worker and broker](deployment.md#celery-worker-and-broker)); with Docker
+Compose, add `--concurrency` to the command of the service `prowes-worker`.
+
+### Restarts of the worker
+
+If a worker is stopped while it tracks runs (for example, on upgrades and
+changes of the configuration, or if it crashes), a worker goes on tracking
+them, from their stored states, so workers can be restarted while runs are
+active. This takes a few minutes: the task that tracks a run holds it for a
+limited time (`tracking.due` of the run document; 276 seconds by default,
+longer with longer timeouts, more tries or a longer `polling_wait`), which
+it extends while it polls, so that no run is tracked twice. Each worker
+looks for runs whose time has passed when it starts, and then every 30
+seconds, and queues their tracking again (logged as "Tracking of the run
+queued again"). `custom.post_runs.timeout_job` starts anew then. Keep the
+clocks of the hosts of the workers in sync.
+
+If the broker is unavailable when a run is created, `POST /runs` still
+returns the run (and logs an error); it stays `UNKNOWN` until the broker is
+back and a worker has queued its tracking. Runs that are queued, but whose
+tracking hasn't started after an hour (for example, as the broker lost its
+data), are queued again, too.
+
+To list the runs that aren't tracked to their end yet, with the times until
+which they are held or queued, run in `mongosh`, connected to the database
+of proWES (default: `runStore`):
+
+```javascript
+db.runs.find(
+  { "tracking.due": { $type: "date" } },
+  { "run_log.run_id": 1, "run_log.state": 1, tracking: 1 },
+)
+```
 
 ## Failed requests to WES instances
 
@@ -80,6 +142,7 @@ missing (`db.dbs.runStore.collections.runs.indexes` in
 | --- | --- | --- |
 | `run_log.run_id_1` | `run_log.run_id` (unique, not sparse) | Run identifiers are unique, also across instances of the app that share the database but not the storage: `POST /runs` tries another identifier if one is taken |
 | `user_id_1__id_-1` | `user_id`, `_id` descending | `GET /runs` with authentication finds the runs of the caller, newest first, without reading the runs of other users |
+| `tracking.due_1` | `tracking.due` | Workers find runs whose tracking is to be queued again (see [Restarts of the worker](#restarts-of-the-worker)), without reading all runs |
 
 Existing indexes are kept, also ones that are no longer configured (see
 [Upgrading](upgrading.md#database-indexes)). The app doesn't start if a
@@ -95,6 +158,7 @@ creates no indexes: create them by hand before the first start, e.g., in
 ```javascript
 db.runs.createIndex({ "run_log.run_id": 1 }, { unique: true })
 db.runs.createIndex({ user_id: 1, _id: -1 })
+db.runs.createIndex({ "tracking.due": 1 })
 ```
 
 Without the unique index, run identifiers are unique only by the working

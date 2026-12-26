@@ -43,6 +43,10 @@ HTTP API, see [API](api.md) and the Swagger UI of a deployment.
 
 ::: pro_wes.tasks.track_run_progress
 
+::: pro_wes.tasks.queue_tracking
+
+::: pro_wes.utils.tracking
+
 ::: pro_wes.tasks.utils
 
 ## Database
