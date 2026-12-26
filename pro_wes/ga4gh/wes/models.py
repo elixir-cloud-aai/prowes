@@ -1,5 +1,6 @@
 """proWES schema models."""
 
+from datetime import datetime
 from enum import Enum, EnumMeta
 from json import JSONDecodeError, loads
 from typing import Any
@@ -21,6 +22,10 @@ from pro_wes.utils.config import workflow_type_versions
 # them (cf. `RunRequest.workflow_type_and_version_supported`)
 STORED_KEY = "stored"
 STORED_CONTEXT = {STORED_KEY: True}
+
+# Validation errors, which are logged, without the values, which may hold
+# workflow parameters, or credentials (cf. `custom.post_runs.url_credentials`)
+HIDE_INPUT = ConfigDict(hide_input_in_errors=True)
 
 
 def _without_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -131,9 +136,7 @@ class RunRequest(BaseModel):
     workflow_engine: str | None = None
     workflow_engine_version: str | None = None
 
-    # Validation errors, which are logged, without the values, which may hold
-    # credentials (cf. `custom.post_runs.url_credentials`)
-    model_config = ConfigDict(hide_input_in_errors=True)
+    model_config = HIDE_INPUT
 
     @field_validator("workflow_engine", "workflow_engine_version")
     @classmethod
@@ -458,7 +461,9 @@ class RunLog(BaseModel):
     task_logs_url: str | None = None
 
     # States as their values, also the default (stored as is)
-    model_config = ConfigDict(use_enum_values=True, validate_default=True)
+    model_config = ConfigDict(
+        use_enum_values=True, validate_default=True, hide_input_in_errors=True
+    )
 
 
 class WesEndpoint(BaseModel):
@@ -498,6 +503,26 @@ class WesEndpoint(BaseModel):
     wes_version: str | None = None
 
 
+class Tracking(BaseModel):
+    """Who tracks a run, and until when (cf. :py:mod:`pro_wes.utils.tracking`).
+
+    Args:
+        due: Time (UTC) when tracking is to be queued again, unless the task
+            that holds the run postpones it; `None` once tracking has ended.
+        holder: Identifier of the hold of the task that tracks the run;
+            `None` if none does.
+
+    Attributes:
+        due: Time (UTC) when tracking is to be queued again, unless the task
+            that holds the run postpones it; `None` once tracking has ended.
+        holder: Identifier of the hold of the task that tracks the run;
+            `None` if none does.
+    """
+
+    due: datetime | None = None
+    holder: str | None = None
+
+
 class DbDocument(BaseModel):
     """Model for workflow run request database document.
 
@@ -508,6 +533,8 @@ class DbDocument(BaseModel):
             `SYSTEM_ERROR` (e.g., it lost track of the run), rather than the
             WES instance reporting it.
         task_id: Identifier of worker task.
+        tracking: Who tracks the run, and until when; `None` before it is
+            forwarded, and for runs stored by earlier versions.
         user_id: Identifier of resource owner.
         wes_endpoint: Information about the endpoint to where the run request
             was forwarded.
@@ -520,6 +547,8 @@ class DbDocument(BaseModel):
             `SYSTEM_ERROR` (e.g., it lost track of the run), rather than the
             WES instance reporting it.
         task_id: Identifier of worker task.
+        tracking: Who tracks the run, and until when; `None` before it is
+            forwarded, and for runs stored by earlier versions.
         user_id: Identifier of resource owner.
         wes_endpoint: Information about the endpoint to where the run request
             was forwarded.
@@ -530,9 +559,12 @@ class DbDocument(BaseModel):
     run_log: RunLog = RunLog()
     system_error_by_prowes: bool = False
     task_id: str | None = None
+    tracking: Tracking | None = None
     user_id: str | None = None
     work_dir: str | None = None
     wes_endpoint: WesEndpoint | None = None
+
+    model_config = HIDE_INPUT
 
 
 class RunId(BaseModel):

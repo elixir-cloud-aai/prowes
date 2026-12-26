@@ -309,6 +309,9 @@ def test_worker() -> None:
         "worker",
     ]
     assert _module_exists("pro_wes.celery_worker")
+    # runs tracked at a time, as documented (docs/deployment.md)
+    assert "--concurrency=10" in container["command"]
+    assert container["resources"]["limits"]["memory"] == "1Gi"
     env = _env(container)
     assert env["CELERY_BROKER_URL"]["valueFrom"]["secretKeyRef"] == {
         "name": BROKER_SECRET,

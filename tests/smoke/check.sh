@@ -179,6 +179,19 @@ await "/runs/${held}/status" '.state == "CANCELED"'
 await "/runs/${held}" '.run_log.stdout == "fake canceled"'
 check GET "/runs/${held}" 200 '.state == "CANCELED"'
 check GET '/runs?page_size=100' 200 "any(.runs[]; .run_id == \"${held}\" and .state == \"CANCELED\")"
+# A run whose worker is killed while it tracks the run is tracked on by a
+# new worker, once the hold of the killed one has expired (cf. "Restarts of
+# the worker" in `docs/operations.md`; about a minute with the timeouts
+# of `config.yaml`)
+check POST /runs 200 '.run_id | length > 0' "${request[@]}" 'tags={"fake.hold": "true", "smoke": "killed"}'
+held="$(jq -r .run_id "${body}")"
+await "/runs/${held}/status" '.state == "RUNNING"'
+docker compose kill --signal KILL prowes-worker
+check POST "/runs/${held}/cancel" 200 ".run_id == \"${held}\""
+check GET "/runs/${held}/status" 200 '.state == "RUNNING"'
+docker compose start prowes-worker
+await "/runs/${held}/status" '.state == "CANCELED"'
+await "/runs/${held}" '.run_log.stdout == "fake canceled"'
 # Other users don't see the runs of a user, nor read or cancel them
 token="$(token_of bob)"
 check GET '/runs?page_size=100' 200 "all(.runs[]; .run_id != \"${id}\")"

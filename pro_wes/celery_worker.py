@@ -20,3 +20,7 @@ celery: Celery = foca.create_celery_app()
 # Logs of the worker in the format of the app (section `log` of the
 # configuration), instead of Celery's own
 celery.conf.worker_hijack_root_logger = False
+# Tasks may run for days, so workers don't reserve more of them than they
+# can run at a time (instead of 4 times as many), which other workers could
+# start in the meantime
+celery.conf.worker_prefetch_multiplier = 1

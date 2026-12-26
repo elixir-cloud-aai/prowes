@@ -231,27 +231,6 @@ def test_post_run_unsupported_workflow_type(
     assert not queued
 
 
-def test_post_run_remote_error(
-    foca_client: Client,
-    monkeypatch: pytest.MonkeyPatch,
-    mongodb: MongoClient[dict[str, Any]],
-    queued: list[dict[str, Any]],
-) -> None:
-    """Runs that the remote WES refuses fail, with the state `SYSTEM_ERROR`."""
-    monkeypatch.setattr(
-        WesClient,
-        "post_run",
-        lambda *_args, **_kwargs: ErrorResponse(msg="no", status_code=403),
-    )
-    response = _post_run(foca_client, RUN_REQUEST)
-    assert response.status_code == 403
-    stored = mongodb[RUN_DB][RUN_COLLECTION].find_one({})
-    assert stored is not None
-    assert stored["run_log"]["state"] == "SYSTEM_ERROR"
-    assert stored["system_error_by_prowes"] is True
-    assert not queued
-
-
 def test_list_runs(
     foca_client: Client,
     queued: list[dict[str, Any]],
@@ -599,59 +578,30 @@ def test_post_run_incomplete_document(
 
 
 @pytest.mark.usefixtures("queued", "remote_wes")
-@pytest.mark.parametrize(
-    ("update", "detail"),
-    [
-        (
-            lambda doc: doc.model_copy(update={"wes_endpoint": None}),
-            "An unexpected error occurred.",
-        ),
-        (
-            lambda doc: doc.model_copy(
-                update={"wes_endpoint": WesEndpoint(host="https://h", base_path=None)}
-            ),
-            "An unexpected error occurred.",
-        ),
-        (
-            lambda doc: doc.model_copy(
-                update={"wes_endpoint": WesEndpoint(host="https://h", run_id=None)}
-            ),
-            "No/few requirements provided for WES endpoint.",
-        ),
-        (
-            lambda doc: doc.model_copy(
-                update={"run_log": doc.run_log.model_copy(update={"run_id": None})}
-            ),
-            "No/few unique run identifiers available.",
-        ),
-    ],
-    ids=["no endpoint", "no base path", "no remote run id", "no run id"],
-)
 def test_post_run_incomplete_update(
-    foca_client: Client,
-    monkeypatch: pytest.MonkeyPatch,
-    update: Callable[[DbDocument], DbDocument],
-    detail: str,
+    foca_client: Client, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Runs without endpoint or identifiers after forwarding fail with `500`."""
-    upsert = DbDocumentConnector.upsert_fields_in_root_object
+    """Runs without identifier after forwarding fail with `500`."""
+    store = DbDocumentConnector.set_remote_run
 
-    def _upsert(self: DbDocumentConnector, **kwargs: Any) -> DbDocument:
-        """Store the remote identifier, then drop fields of the result.
+    def _store(self: DbDocumentConnector, run_id: str) -> DbDocument:
+        """Store the remote identifier, then drop the run's own.
 
         Args:
             self: Database connector.
-            **kwargs: Arguments of `upsert_fields_in_root_object()`.
+            run_id: Identifier of the remote run.
 
         Returns:
-            The updated document, changed by `update`.
+            The updated document, without identifier of the run.
         """
-        return update(upsert(self, **kwargs))
+        document = store(self, run_id)
+        document.run_log.run_id = None
+        return document
 
-    monkeypatch.setattr(DbDocumentConnector, "upsert_fields_in_root_object", _upsert)
+    monkeypatch.setattr(DbDocumentConnector, "set_remote_run", _store)
     response = _post_run(foca_client, RUN_REQUEST)
     assert response.status_code == 500
-    assert response.json()["detail"] == detail
+    assert response.json()["detail"] == "No/few unique run identifiers available."
 
 
 @pytest.mark.usefixtures("remote_wes")
@@ -733,6 +683,7 @@ def test_runs_indexes(foca_app: App, mongodb: MongoClient[dict[str, Any]]) -> No
         "_id_": [("_id", 1)],
         "run_log.run_id_1": [("run_log.run_id", 1)],
         "user_id_1__id_-1": [("user_id", 1), ("_id", -1)],
+        "tracking.due_1": [("tracking.due", 1)],
     }
     assert indexes["run_log.run_id_1"].get("unique") is True
     assert not indexes["run_log.run_id_1"].get("sparse")
@@ -1573,7 +1524,9 @@ ERROR_BODIES: dict[str, Any] = {
 }
 
 
-@pytest.mark.parametrize(
+# Errors of the remote WES, with the problem details that proWES answers with:
+# the same for new runs and cancellations
+REMOTE_ERROR_CASES = pytest.mark.parametrize(
     ("remote", "expected"),
     [
         *(
@@ -1583,6 +1536,9 @@ ERROR_BODIES: dict[str, Any] = {
         *((status, REMOTE_REFUSED) for status in (404, 409, 500, 502, 503)),
     ],
 )
+
+
+@REMOTE_ERROR_CASES
 @pytest.mark.parametrize("body", ERROR_BODIES.values(), ids=ERROR_BODIES.keys())
 def test_cancel_run_remote_error(
     foca_client: Client,
@@ -1636,6 +1592,118 @@ def test_cancel_run_remote_invalid_response(
     assert _stored(mongodb)["run_log"]["state"] == "RUNNING"
 
 
+@REMOTE_ERROR_CASES
+@pytest.mark.parametrize("body", ERROR_BODIES.values(), ids=ERROR_BODIES.keys())
+def test_post_run_remote_error(
+    foca_client: Client,
+    monkeypatch: pytest.MonkeyPatch,
+    mongodb: MongoClient[dict[str, Any]],
+    queued: list[dict[str, Any]],
+    caplog: pytest.LogCaptureFixture,
+    remote: int,
+    expected: dict[str, Any],
+    body: Any,
+) -> None:
+    """Runs that the remote WES refuses are `SYSTEM_ERROR`, never tracked (#223).
+
+    By the HTTP status of the response, whatever its body, as for
+    cancellations.
+    """
+    requests = _answer(monkeypatch, remote, body)
+    response = _post_run(foca_client, RUN_REQUEST)
+    assert response.status_code == expected["status"]
+    assert response.json() == expected
+    assert f"with status {remote}" in caplog.text
+    assert requests == [("POST", "/runs")]
+    stored = _stored(mongodb)
+    assert stored["run_log"]["state"] == "SYSTEM_ERROR"
+    assert stored["system_error_by_prowes"] is True
+    assert stored["wes_endpoint"].get("run_id") is None
+    assert not queued
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"unexpected": "s3cret"},
+        ["s3cret"],
+        {"run_id": 1},
+        {"run_id": ".."},
+        {"msg": "s3cret", "status_code": 404},
+    ],
+    ids=["unknown object", "no object", "no string", "dot segment", "WES error"],
+)
+def test_post_run_remote_invalid_response(
+    foca_client: Client,
+    monkeypatch: pytest.MonkeyPatch,
+    mongodb: MongoClient[dict[str, Any]],
+    queued: list[dict[str, Any]],
+    caplog: pytest.LogCaptureFixture,
+    body: Any,
+) -> None:
+    """Successful responses without run identifier: `SYSTEM_ERROR` (#223)."""
+    _answer(monkeypatch, 200, body)
+    response = _post_run(foca_client, RUN_REQUEST)
+    assert response.json() == {
+        "title": "Internal server error",
+        "detail": "The remote WES service sent an invalid response.",
+        "status": 500,
+    }
+    assert _stored(mongodb)["run_log"]["state"] == "SYSTEM_ERROR"
+    assert not queued
+    (message,) = (
+        message
+        for message in caplog.messages
+        if "sent an invalid response to workflow run" in message
+    )
+    assert "status 200" in message
+    assert "s3cret" not in caplog.text
+
+
+def test_post_run_remote_no_json(
+    foca_client: Client,
+    monkeypatch: pytest.MonkeyPatch,
+    mongodb: MongoClient[dict[str, Any]],
+    queued: list[dict[str, Any]],
+) -> None:
+    """Successful responses that are no JSON: `SYSTEM_ERROR`, not tracked."""
+    _answer(monkeypatch, 200, b"<html>")
+    response = _post_run(foca_client, RUN_REQUEST)
+    assert response.status_code == 500
+    assert response.json()["detail"] == "Could not reach remote WES service."
+    assert _stored(mongodb)["run_log"]["state"] == "SYSTEM_ERROR"
+    assert not queued
+
+
+@pytest.mark.parametrize(
+    ("path", "message"),
+    [
+        ("", "Run log of run 'RUNNIN' doesn't conform to its model."),
+        ("/tasks", "Task logs of run 'RUNNIN' don't conform to their model."),
+    ],
+    ids=["run log", "tasks"],
+)
+def test_invalid_stored_run_not_logged(
+    foca_client: Client,
+    mongodb: MongoClient[dict[str, Any]],
+    caplog: pytest.LogCaptureFixture,
+    path: str,
+    message: str,
+) -> None:
+    """Stored runs that don't conform to their model aren't logged (#223)."""
+    _insert_running(mongodb)
+    mongodb[RUN_DB][RUN_COLLECTION].update_one(
+        {}, {"$set": {"run_log.task_logs": [{"cmd": "s3cret"}]}}
+    )
+    mongodb[RUN_DB][RUN_COLLECTION].update_one(
+        {}, {"$set": {"wes_endpoint.wes_version": "1.0"}}
+    )
+    response = foca_client.get(f"{BASE_PATH}/runs/RUNNIN{path}")
+    assert response.status_code == 500
+    assert message in caplog.text
+    assert "s3cret" not in caplog.text
+
+
 @pytest.mark.parametrize(
     "error",
     [
@@ -1687,6 +1755,25 @@ def test_cancel_run_remote_no_json(
     response = foca_client.post(f"{BASE_PATH}/runs/RUNNIN/cancel")
     assert response.json()["detail"] == "Could not reach remote WES service."
     assert _stored(mongodb)["run_log"]["state"] == "RUNNING"
+
+
+def test_cancel_run_unusable_remote_run_id(
+    foca_client: Client,
+    monkeypatch: pytest.MonkeyPatch,
+    mongodb: MongoClient[dict[str, Any]],
+) -> None:
+    """Runs stored with an unusable remote identifier have no remote run."""
+    _insert_running(mongodb)
+    mongodb[RUN_DB][RUN_COLLECTION].update_one(
+        {}, {"$set": {"wes_endpoint.run_id": ".."}}
+    )
+    requests = _answer(monkeypatch, 200, {"run_id": ".."})
+    response = foca_client.post(f"{BASE_PATH}/runs/RUNNIN/cancel")
+    assert response.status_code == 500
+    assert response.json()["detail"] == (
+        "No/few requirements provided for WES endpoint."
+    )
+    assert requests == []
 
 
 @pytest.mark.parametrize("status", [200, 202])

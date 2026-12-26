@@ -4,10 +4,12 @@ import logging
 from time import sleep
 from typing import Any
 
+from bson.errors import InvalidDocument
 from celery import Task
 from celery.exceptions import SoftTimeLimitExceeded
 from foca import get_collection, get_custom_config
 from pydantic import TypeAdapter, ValidationError
+from pymongo.errors import OperationFailure
 
 from pro_wes.celery_worker import celery
 from pro_wes.config_models import CustomConfig
@@ -19,6 +21,7 @@ from pro_wes.exceptions import (
 )
 from pro_wes.ga4gh.wes.client_wes import WesClient
 from pro_wes.ga4gh.wes.models import (
+    HIDE_INPUT,
     DbDocument,
     Log,
     RunStatus,
@@ -33,6 +36,7 @@ from pro_wes.ga4gh.wes.versions import (
 )
 from pro_wes.utils.db import DbDocumentConnector
 from pro_wes.utils.db_names import RUN_COLLECTION, RUN_DB
+from pro_wes.utils.tracking import TrackingHold, TrackingTakenOver
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +65,13 @@ def task__track_run_progress(
     task's arguments are the same as before, and workers of earlier versions
     can track runs of later ones (e.g., in a rolling update).
 
+    The task holds the run while it tracks it (cf.
+    :py:mod:`pro_wes.utils.tracking`), and does nothing if another task
+    holds the run or its tracking has ended. If its worker is killed, or it
+    fails unexpectedly (e.g., the database is unavailable), it is queued
+    again (cf. :py:mod:`pro_wes.tasks.queue_tracking`), and goes on from
+    the stored state.
+
     Args:
         self: The bound task (`bind=True`).
         remote_host: Host at which the WES API is served that is processing
@@ -84,8 +95,9 @@ def task__track_run_progress(
             or is not a valid WES service.
         pro_wes.exceptions.EngineRequestNotSent: The backend list doesn't
             yield the WES instance of the run (e.g., it was removed from the
-            config), so proWES has no credentials for it; the run state is
-            set to `SYSTEM_ERROR` before anything is sent.
+            config), so proWES has no credentials for it; nothing is sent,
+            and the run state is set to `SYSTEM_ERROR`, unless the run has
+            finished already.
         ValueError: The remote service sent too many invalid status
             responses.
         pro_wes.exceptions.EngineProblem: The remote service sent too many
@@ -105,22 +117,35 @@ def task__track_run_progress(
         raise ValueError("Task has no identifier.")
     logger.info("[%s] Start processing...", task_id)
 
-    db_client = DbDocumentConnector(
+    hold = TrackingHold(
         collection=get_collection(RUN_DB, RUN_COLLECTION),
         task_id=task_id,
+        seconds=_hold_seconds(custom_config),
     )
+    db_client = DbDocumentConnector(
+        collection=hold.collection,
+        task_id=task_id,
+        holder=hold.holder,
+    )
+    if not hold.take():
+        logger.info("[%s] Run already tracked, or tracking ended", task_id)
+        return task_id
 
     # a time limit (`custom.post_runs.timeout_job`) may be hit anywhere from
     # here on
     try:
-        # update state: INITIALIZING
-        db_client.update_run_state(state=State.INITIALIZING.value)
+        # from the stored state, unless none is known yet: tracking may have
+        # been interrupted, also before the final run log was stored
+        run_state = _stored_state(db_client=db_client) or State.UNKNOWN
+        if run_state is State.UNKNOWN:
+            db_client.update_run_state(state=State.INITIALIZING.value)
 
         # with the credentials of the WES instance's entry, looked up for
         # each request (fresh tokens for long runs); never the credentials
         # of another WES instance
         wes_client = _listed_client(
             db_client=db_client,
+            hold=hold,
             host=remote_host,
             base_path=remote_base_path,
             attempts=controller_config.polling_attempts,
@@ -130,20 +155,23 @@ def task__track_run_progress(
         wes_version = _stored_wes_version(db_client=db_client)
 
         # fetch run log and upsert database document
-        document: DbDocument = _update_run_log(
-            db_client=db_client,
-            wes_client=wes_client,
-            run_id=remote_run_id,
-            timeout=controller_config.timeout_post,
-            wes_version=wes_version,
-        )
+        if not run_state.is_finished:
+            document: DbDocument = _update_run_log(
+                db_client=db_client,
+                wes_client=wes_client,
+                run_id=remote_run_id,
+                timeout=controller_config.timeout_post,
+                wes_version=wes_version,
+            )
 
-        # track workflow run progress, from the state stored last (so that a
-        # remote `UNKNOWN` is stored, too)
-        run_state: State = State.INITIALIZING
+            # so that the state reported first is stored, also `UNKNOWN`
+            run_state = State.INITIALIZING
+
+        # track workflow run progress
         attempt: int = 1
         while not run_state.is_finished:
             sleep(controller_config.polling_wait)
+            hold.extend()
 
             # ensure WES endpoint is available
             if document.wes_endpoint is None or document.wes_endpoint.run_id is None:
@@ -176,6 +204,7 @@ def task__track_run_progress(
                 db_client.update_run_state(state=run_state.value)
 
         # fetch final run log and upsert database document
+        hold.extend()
         _update_run_log(
             db_client=db_client,
             wes_client=wes_client,
@@ -183,21 +212,47 @@ def task__track_run_progress(
             timeout=controller_config.timeout_post,
             wes_version=wes_version,
         )
-    except SoftTimeLimitExceeded:
-        # tracking took longer than `custom.post_runs.timeout_job`; runs whose
-        # stored state is final already (e.g., the limit is hit while the
-        # final run log is read) keep it: the stored state is read, as the
-        # limit may be hit between storing a state and tracking it
+        hold.end()
+    except TrackingTakenOver:
+        logger.warning(
+            "[%s] Run no longer tracked by this task: its hold expired", task_id
+        )
+        return task_id
+    except (SoftTimeLimitExceeded, ValueError, EngineRequestNotSent):
+        # tracking took longer than `custom.post_runs.timeout_job`, or can't
+        # succeed (e.g., the stored document is invalid, or the WES instance
+        # is no longer in the backend list); runs whose stored
+        # state is final already (e.g., the limit is hit while the final run
+        # log is read) keep it: the stored state is read, as the limit may be
+        # hit between storing a state and tracking it
         if not _stored_state_is_finished(db_client=db_client):
             db_client.set_system_error()
+        hold.end()
         raise
 
     logger.info("[%s] Processing completed.", task_id)
     return task_id
 
 
+def _hold_seconds(config: CustomConfig) -> float:
+    """Get the time that a task may hold a run without extending the hold.
+
+    Args:
+        config: Custom configuration.
+
+    Returns:
+        Twice the longest time between two extensions, in seconds: a wait and
+            one request to the WES instance, with all its tries; and a margin.
+    """
+    retry = config.wes.retry
+    timeout = max(config.defaults.timeout, config.post_runs.timeout_post)
+    request = retry.attempts * (timeout + retry.max_backoff)
+    return 2 * (config.post_runs.polling_wait + request) + 30
+
+
 def _listed_client(
     db_client: DbDocumentConnector,
+    hold: TrackingHold,
     host: str,
     base_path: str,
     attempts: int,
@@ -211,6 +266,7 @@ def _listed_client(
 
     Args:
         db_client: Connector to the run document.
+        hold: Hold of the task on the run, extended before each lookup.
         host: Base URL of the WES instance.
         base_path: Path of its WES API.
         attempts: Further lookups after the first.
@@ -221,11 +277,11 @@ def _listed_client(
 
     Raises:
         pro_wes.exceptions.EngineRequestNotSent: The backend list doesn't
-            yield the WES instance (reason `no_credentials`); the run state
-            is set to `SYSTEM_ERROR`.
+            yield the WES instance (reason `no_credentials`).
     """
     attempt = 1
     while True:
+        hold.extend()
         wes_client = WesClient(host=host, base_path=base_path)
         try:
             wes_client.require_listed()
@@ -247,7 +303,6 @@ def _listed_client(
                 db_client.task_id,
                 host,
             )
-            db_client.set_system_error()
             raise
         return wes_client
 
@@ -281,25 +336,39 @@ def _stored_state_is_finished(db_client: DbDocumentConnector) -> bool:
         Whether the stored state is final; `False` if the run, or its state,
             is missing or invalid.
     """
+    state = _stored_state(db_client=db_client)
+    return state is not None and state.is_finished
+
+
+def _stored_state(db_client: DbDocumentConnector) -> State | None:
+    """Get the stored state of a run.
+
+    Args:
+        db_client: Connector to the run document.
+
+    Returns:
+        The stored state; `None` if the run, or its state, is missing or
+            invalid.
+    """
     document = db_client.collection.find_one(
         filter={"task_id": db_client.task_id},
         projection={"run_log.state": True, "_id": False},
     )
     if document is None:
-        return False
+        return None
     try:
-        return State(document["run_log"]["state"]).is_finished
+        return State(document["run_log"]["state"])
     except (KeyError, TypeError, ValueError):
-        return False
+        return None
 
 
 # Fields of remote run logs that are stored, with their types (cf.
 # `pro_wes.ga4gh.wes.models.RunLog`); other fields (e.g., those of later WES
 # versions) are left out
 RUN_LOG_FIELDS: dict[str, TypeAdapter[Any]] = {
-    "outputs": TypeAdapter(dict[str, Any] | None),
-    "run_log": TypeAdapter(Log | None),
-    "task_logs": TypeAdapter(list[TaskLog | Log] | None),
+    "outputs": TypeAdapter(dict[str, Any] | None, config=HIDE_INPUT),
+    "run_log": TypeAdapter(Log | None, config=HIDE_INPUT),
+    "task_logs": TypeAdapter(list[TaskLog | Log] | None, config=HIDE_INPUT),
 }
 
 # Fields of `TaskLog` that task logs keep where they are strings, also if
@@ -345,8 +414,9 @@ def _update_run_log(
     in logs that are no `TaskLog` (e.g., without name); a
     `task_logs_url` is not kept, as proWES serves the tasks of every run
     under its own URL. Run logs are informational: if the remote
-    WES is unavailable or a field is invalid, a warning is logged, and the
-    state of the run is left as it is.
+    WES is unavailable, or a field is invalid or can't be stored (cf.
+    `_store_run_log`), a warning is logged, and the state of the run is left
+    as it is.
 
     Args:
         db_client: Connector to the run document.
@@ -389,4 +459,65 @@ def _update_run_log(
             )
     if not fields:
         return db_client.get_document()
-    return db_client.upsert_fields_in_root_object(root="run_log", **fields)
+    return _store_run_log(db_client=db_client, fields=fields)
+
+
+# Errors of the MongoDB client for fields that can't be stored: documents that
+# are too large, integers above 64 bits, and strings that can't be encoded
+UNSTORABLE = (InvalidDocument, OverflowError, UnicodeError)
+
+# Error codes of the MongoDB server for such fields: documents that are nested
+# too deeply (15) or too large (10334, 17419), and, before MongoDB 5.0, names
+# with `$` (52) or `.` (57)
+UNSTORABLE_CODES = (15, 52, 57, 10334, 17419)
+
+
+def _is_unstorable(exc: Exception) -> bool:
+    """Check whether an error means that MongoDB can't store the values.
+
+    Args:
+        exc: Error of an update.
+
+    Returns:
+        `False` for errors that may not occur again (e.g., missing rights).
+    """
+    if isinstance(exc, OperationFailure):
+        return exc.code in UNSTORABLE_CODES
+    return isinstance(exc, UNSTORABLE)
+
+
+def _store_run_log(
+    db_client: DbDocumentConnector, fields: dict[str, Any]
+) -> DbDocument:
+    """Store fields of a run log, or those that MongoDB can store.
+
+    If MongoDB can't store all of them (e.g., the document would be larger
+    than 16 MiB), they are stored one by one, and a warning is logged for
+    each that can't be stored.
+
+    Args:
+        db_client: Connector to the run document.
+        fields: Fields of the run log, with their values.
+
+    Returns:
+        Updated run document.
+    """
+    try:
+        return db_client.upsert_fields_in_root_object(root="run_log", **fields)
+    except (OperationFailure, *UNSTORABLE) as error:
+        if not _is_unstorable(error):
+            raise
+        for name, value in fields.items():
+            try:
+                db_client.upsert_fields_in_root_object(root="run_log", **{name: value})
+            except (OperationFailure, *UNSTORABLE) as exc:
+                if not _is_unstorable(exc):
+                    raise
+                # not the message, which may hold values
+                logger.warning(
+                    "[%s] Field '%s' of the run log can't be stored: %s",
+                    db_client.task_id,
+                    name,
+                    type(exc).__name__,
+                )
+    return db_client.get_document()

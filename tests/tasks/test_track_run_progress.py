@@ -21,6 +21,7 @@ from pro_wes.tasks.track_run_progress import (
 from pro_wes.tasks.utils import set_run_state
 from pro_wes.utils.db import DbDocumentConnector
 from pro_wes.utils.db_names import RUN_COLLECTION, RUN_DB
+from pro_wes.utils.tracking import TrackingHold
 
 TASK_ID = "task-1"
 RUN_ID = "RUN001"
@@ -259,23 +260,44 @@ def test_track_run_backend_found_later(monkeypatch: pytest.MonkeyPatch) -> None:
     """
     _fake_remote(monkeypatch, [RunStatus(run_id=REMOTE_RUN_ID, state=State.COMPLETE)])
     lookups: list[str] = []
+    # each time the hold is extended counts as late
+    monkeypatch.setattr(track_run_progress, "_hold_seconds", lambda _config: 0)
+    extensions: list[int] = []
+    extend = TrackingHold.extend
+
+    def _extend(self: TrackingHold) -> None:
+        """Record the number of lookups before the hold is extended.
+
+        Args:
+            self: The hold.
+        """
+        extensions.append(len(lookups))
+        extend(self)
+
+    monkeypatch.setattr(TrackingHold, "extend", _extend)
     found = client_wes.find_backend
 
     def _find_backend(host: str) -> Any:
-        """Yield no WES instance at the first lookup, then the listed one.
+        """Yield no WES instance to the first client, then the listed one.
+
+        Each client looks it up twice: when it is created, and when it is
+        required.
 
         Args:
             host: Base URL of the WES instance.
 
         Returns:
-            Nothing at the first lookup, then what the backend list yields.
+            Nothing at the first two lookups, then what the backend list
+                yields.
         """
         lookups.append(host)
-        return None if len(lookups) == 1 else found(host)
+        return None if len(lookups) <= 2 else found(host)
 
     monkeypatch.setattr(client_wes, "find_backend", _find_backend)
     assert _track() == TASK_ID
-    assert len(lookups) == 2
+    assert len(lookups) == 4
+    # before each client, the status request, and the final log
+    assert extensions == [0, 2, 4, 4]
 
 
 @pytest.mark.usefixtures("run")
@@ -303,11 +325,17 @@ def test_track_run_unlisted_backend(monkeypatch: pytest.MonkeyPatch) -> None:
     document = get_collection(RUN_DB, RUN_COLLECTION).find_one({"task_id": TASK_ID})
     assert document is not None
     assert document["run_log"]["state"] == "SYSTEM_ERROR"
+    assert document["tracking"] == {"holder": None, "due": None}
 
 
 @pytest.mark.usefixtures("run")
-def test_track_run_invalid_log(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Invalid fields of remote run logs are left out; tracking goes on."""
+def test_track_run_invalid_log(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Invalid fields of remote run logs are left out; tracking goes on.
+
+    They are logged without their values.
+    """
     _fake_remote(monkeypatch, [RunStatus(run_id=REMOTE_RUN_ID, state=State.COMPLETE)])
     monkeypatch.setattr(
         WesClient,
@@ -318,6 +346,8 @@ def test_track_run_invalid_log(monkeypatch: pytest.MonkeyPatch) -> None:
         },
     )
     assert _track() == TASK_ID
+    assert "Invalid field 'task_logs'" in caplog.text
+    assert "1700000000" not in caplog.text
     document = _stored()
     assert document["run_log"]["state"] == "COMPLETE"
     assert document["run_log"]["outputs"] == {"out": 1}
@@ -450,6 +480,24 @@ def test_track_run_invalid_status(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.usefixtures("run")
+def test_track_run_unusable_remote_run_id() -> None:
+    """Runs stored with an unusable remote identifier fail with `SYSTEM_ERROR`.
+
+    E.g., by an earlier version; nothing is sent.
+    """
+    get_collection(RUN_DB, RUN_COLLECTION).update_one(
+        {"task_id": TASK_ID}, {"$set": {"wes_endpoint.run_id": ".."}}
+    )
+    task__track_run_progress.push_request(id=TASK_ID)
+    try:
+        with pytest.raises(EngineRequestNotSent):
+            task__track_run_progress.run(**{**TASK_KWARGS, "remote_run_id": ".."})
+    finally:
+        task__track_run_progress.pop_request()
+    assert _stored()["run_log"]["state"] == "SYSTEM_ERROR"
+
+
+@pytest.mark.usefixtures("run")
 def test_track_run_soft_time_limit(monkeypatch: pytest.MonkeyPatch) -> None:
     """Runs whose tracking takes too long fail with `SYSTEM_ERROR`."""
     _fake_remote(monkeypatch, [SoftTimeLimitExceeded()])
@@ -493,6 +541,7 @@ def test_track_run_soft_time_limit_final_log(monkeypatch: pytest.MonkeyPatch) ->
     document = _stored()
     assert document["run_log"]["state"] == "COMPLETE"
     assert document["system_error_by_prowes"] is False
+    assert document["tracking"] == {"holder": None, "due": None}
 
 
 @pytest.mark.usefixtures("run")
@@ -602,6 +651,7 @@ def test_track_run_too_many_errors(monkeypatch: pytest.MonkeyPatch) -> None:
         _track()
     assert _stored()["run_log"]["state"] == "SYSTEM_ERROR"
     assert _stored()["system_error_by_prowes"] is True
+    assert _stored()["tracking"] == {"holder": None, "due": None}
 
 
 @pytest.mark.usefixtures("run")
@@ -612,6 +662,7 @@ def test_track_run_remote_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
         _track()
     assert _stored()["run_log"]["state"] == "SYSTEM_ERROR"
     assert _stored()["system_error_by_prowes"] is True
+    assert _stored()["tracking"] == {"holder": None, "due": None}
 
 
 @pytest.mark.usefixtures("run")

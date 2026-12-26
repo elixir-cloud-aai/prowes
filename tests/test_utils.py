@@ -1,5 +1,6 @@
 """Tests of the database connector and of setting run states."""
 
+from traceback import format_exception
 from typing import Any
 
 import mongomock
@@ -62,6 +63,27 @@ def test_get_document_missing(collection: Any) -> None:
         connector.get_document()
     with pytest.raises(ValueError, match="does not conform"):
         connector.upsert_fields_in_root_object(root="run_log", state="RUNNING")
+
+
+def test_invalid_document_not_echoed(collection: Any) -> None:
+    """Errors on documents that don't conform don't hold the documents (#223).
+
+    Args:
+        collection: Collection of runs.
+    """
+    collection.update_one(
+        {"task_id": TASK_ID},
+        {"$set": {"run_log.request": {"workflow_params": "s3cret"}}},
+    )
+    connector = DbDocumentConnector(collection=collection, task_id=TASK_ID)
+    for call in (
+        connector.get_document,
+        lambda: connector.upsert_fields_in_root_object(root="run_log", state="RUNNING"),
+    ):
+        with pytest.raises(ValueError, match="does not conform") as info:
+            call()
+        assert TASK_ID in str(info.value)
+        assert "s3cret" not in "".join(format_exception(info.value))
 
 
 def test_update_run_state_unknown(collection: Any) -> None:

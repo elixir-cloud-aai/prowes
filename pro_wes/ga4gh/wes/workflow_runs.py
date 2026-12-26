@@ -50,8 +50,9 @@ from pro_wes.exceptions import (
     WesEndpointProblem,
 )
 from pro_wes.ga4gh.wes.backends import find_backend
-from pro_wes.ga4gh.wes.client_wes import DOT_SEGMENTS, WesClient
+from pro_wes.ga4gh.wes.client_wes import DOT_SEGMENTS, WesClient, is_usable
 from pro_wes.ga4gh.wes.models import (
+    HIDE_INPUT,
     STORED_CONTEXT,
     Attachment,
     DbDocument,
@@ -73,7 +74,7 @@ from pro_wes.ga4gh.wes.versions import (
     downgrade_run_request,
     parse_supported,
 )
-from pro_wes.tasks.track_run_progress import task__track_run_progress
+from pro_wes.tasks.queue_tracking import queue_tracking
 from pro_wes.utils.db import DbDocumentConnector
 from pro_wes.utils.db_names import RUN_COLLECTION, RUN_DB
 from pro_wes.utils.urls import UrlCredentialsMode, sanitize_json, sanitize_url
@@ -347,7 +348,7 @@ the stored task logs answer: the WES instance doesn't serve the endpoints,
 or doesn't know the run (e.g., any longer) or the task."""
 
 STORED_TASK_LOGS: TypeAdapter[list[TaskLog | Log] | None] = TypeAdapter(
-    list[TaskLog | Log] | None
+    list[TaskLog | Log] | None, config=HIDE_INPUT
 )
 """Task logs as stored with runs (`run_log.task_logs`)."""
 
@@ -600,39 +601,11 @@ class WorkflowRuns:
             attachments=[upload.forwarded for upload in uploads],
             db_connector=db_connector,
         )
-        updated_document_stored: DbDocument = db_connector.upsert_fields_in_root_object(
-            root="wes_endpoint",
-            run_id=response.run_id,
-        )
+        updated_document_stored = db_connector.set_remote_run(response.run_id)
 
-        # ensure WES endpoint is available
-        if (
-            updated_document_stored.wes_endpoint is None
-            or updated_document_stored.wes_endpoint.base_path is None
-        ):
-            raise InternalServerError("No WES endpoint or base path available.")
-
-        if updated_document_stored.wes_endpoint.run_id is None:
-            raise WesEndpointProblem
-
-        # track workflow progress in background; without time limit unless
-        # `timeout_job` is set
-        options: dict[str, Any] = {}
-        if controller_config.timeout_job is not None:
-            options["soft_time_limit"] = controller_config.timeout_job
-        task__track_run_progress.apply_async(
-            None,
-            {
-                "remote_host": updated_document_stored.wes_endpoint.host,
-                "remote_base_path": updated_document_stored.wes_endpoint.base_path,
-                "remote_run_id": updated_document_stored.wes_endpoint.run_id,
-                # required by workers of earlier versions (e.g., in a rolling
-                # update); ignored, never a token
-                "jwt": None,
-            },
-            task_id=updated_document_stored.task_id,
-            **options,
-        )
+        # track workflow progress in background; the run is accepted also if
+        # the broker is unavailable: a worker queues tracking later
+        queue_tracking(self.db_client, updated_document_stored.model_dump())
 
         # the run's own identifier, by which it is found (`GET /runs/{run_id}`)
         if updated_document_stored.run_log.run_id is None:
@@ -678,8 +651,12 @@ class WorkflowRuns:
                 (:py:class:`pro_wes.exceptions.EngineOutcomeUnknown`); the run
                 is set to `SYSTEM_ERROR`.
             pro_wes.exceptions.BadRequest: The WES instance answered with
-                `400`; and `401` and `403` likewise (cf. `REMOTE_ERRORS`);
-                other errors are `500`. The run is set to `SYSTEM_ERROR`.
+                `400`; and `401` and `403` likewise (cf. `REMOTE_ERRORS`).
+                The run is set to `SYSTEM_ERROR`.
+            pro_wes.exceptions.EngineRefused: The WES instance answered with
+                another error; the run is set to `SYSTEM_ERROR`.
+            pro_wes.exceptions.EngineInvalidResponse: The WES instance sent
+                an invalid response; the run is set to `SYSTEM_ERROR`.
         """
         controller_config = self.config.post_runs
         deadline = time.monotonic() + controller_config.forward_timeout
@@ -727,9 +704,28 @@ class WorkflowRuns:
             except EngineUnavailable:
                 db_connector.set_system_error()
                 raise
-            if isinstance(response, ErrorResponse):
+            except ValueError as exc:
+                # a successful response that is no `RunId`; the form data and
+                # the timeout, for which the client also raises `ValueError`,
+                # are validated already
+                logger.error(
+                    "WES instance at %s sent an invalid response to workflow run"
+                    " '%s': %s",
+                    wes_client.url,
+                    run_id,
+                    exc,
+                )
                 db_connector.set_system_error()
-                raise REMOTE_ERRORS.get(response.status_code, InternalServerError)
+                raise EngineInvalidResponse from exc
+            if isinstance(response, ErrorResponse):
+                logger.error(
+                    "WES instance at %s answered workflow run '%s' with status %s.",
+                    wes_client.url,
+                    run_id,
+                    response.status_code,
+                )
+                db_connector.set_system_error()
+                raise REMOTE_ERRORS.get(response.status_code, EngineRefused)
             return response
 
     @staticmethod
@@ -1042,12 +1038,12 @@ class WorkflowRuns:
         )
 
         wes_endpoint: dict[str, str] = document.get("wes_endpoint") or {}
-        # a remote run needs a host and a remote run identifier, and a base path
-        # (which may be empty)
+        # a remote run needs a host and a usable remote run identifier, and a
+        # base path (which may be empty)
         has_remote_run = (
             bool(wes_endpoint.get("host"))
             and wes_endpoint.get("base_path") is not None
-            and bool(wes_endpoint.get("run_id"))
+            and is_usable(wes_endpoint.get("run_id") or "")
         )
 
         # ensure workflow run is cancelable; runs stored without (valid) state
@@ -1335,9 +1331,8 @@ class WorkflowRuns:
             or not host
             or not isinstance(base_path, str)
             or not isinstance(remote_run_id, str)
-            or not remote_run_id
-            # as path segments, they would address other resources there
-            or remote_run_id in DOT_SEGMENTS
+            # e.g., it would address another resource there
+            or not is_usable(remote_run_id)
             or version < TASKS_VERSION
             # no longer listed: proWES has no credentials for it
             or find_backend(host) is None

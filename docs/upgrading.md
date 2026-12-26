@@ -119,7 +119,10 @@ Requests to WES instances go through FOCA's guarded HTTP client (see [WES
 instances](configuration.md#wes-instances)). Check the following:
 
 - Responses larger than `custom.wes.max_response_size` (new; default 16
-  MiB) fail the request; raise it for WES instances with larger run logs.
+  MiB) fail the request, and nothing of the run log is stored. Raise it
+  for WES instances with larger run logs (and the worker's memory with it);
+  fields that don't fit into a run document of 16 MiB are still left out
+  (see [Run logs](#run-logs)).
 - Proxy settings (`HTTPS_PROXY` and the like) and `.netrc` files of the
   environment are ignored: WES instances must be reachable directly.
 - Certificates are verified with the public certificate authorities of
@@ -149,10 +152,11 @@ proWES didn't find).
 
 ### Database indexes
 
-The collection `runs` gets two indexes, which the app creates at its first
+The collection `runs` gets three indexes, which the app creates at its first
 start (see [Database indexes](operations.md#database-indexes)): a unique
-index on the run identifier (`run_log.run_id`), and one for listing the
-runs of a user (`user_id`, `_id` descending). Before, the unique index was
+index on the run identifier (`run_log.run_id`), one for listing the
+runs of a user (`user_id`, `_id` descending), and one for finding the runs
+whose tracking is to be queued again (`tracking.due`). Before, the unique index was
 on the keys `run_id` (which run documents don't have at the top level; the
 run identifier is `run_log.run_id`) and `task_id`: duplicate run
 identifiers were rejected only by the working directory of each run, not
@@ -542,7 +546,48 @@ The Celery worker stores the outputs, the engine log and the task logs of
 the remote run log, each if it is valid (invalid ones and run logs that
 can't be read are logged as warnings); the run keeps its own identifier and
 state (before: the task failed before storing any). Other fields, e.g., of
-WES 1.1, are left out.
+WES 1.1, are left out, and so are fields that MongoDB can't store (for
+example, as the run document would be larger than 16 MiB).
+
+### Run tracking
+
+Workers go on tracking runs after a worker was stopped, or if a run couldn't
+be queued (before: such runs kept their last state for good), see [Restarts
+of the worker](operations.md#restarts-of-the-worker). `POST /runs` returns
+the run if the broker is unavailable (before: `500`, although the WES
+instance had got the run).
+
+Stop the app and all workers of earlier versions before you start the
+first new worker (on Kubernetes: scale the Deployments of both to 0, or
+uninstall the legacy chart). Earlier versions don't mark the runs that they create
+and track, so runs could be tracked twice for a while, or be lost with an old
+worker.
+
+Each time a worker of this version starts, it also queues the tracking
+of all runs of earlier versions that have no final state, but an identifier
+at the WES instance. Runs that the WES instance no longer knows, or whose
+WES instance is no longer in `custom.wes.backends`, become `SYSTEM_ERROR`
+after `custom.post_runs.polling_attempts` failed requests (about 5 minutes
+by default). Until then, each of them occupies a process of a worker, so new
+runs may have to wait if there are many: to count them before the upgrade,
+run in `mongosh`, connected to the database of proWES (default: `runStore`):
+
+```javascript
+db.runs.countDocuments({
+  "run_log.state": {
+    $nin: ["COMPLETE", "EXECUTOR_ERROR", "SYSTEM_ERROR", "CANCELED"],
+  },
+  "wes_endpoint.run_id": { $type: "string" },
+})
+```
+
+The number of runs that are tracked at a time is limited by the processes of
+the workers, as before: the Helm chart now has 10 processes instead of 2,
+and the worker requests 1 GiB of memory instead of 512 MiB (also its limit),
+with a CPU limit of 500m instead of 200m; check the quotas of your namespace.
+If you set `worker.command` or `worker.resources` yourself, your values stay:
+adapt both together (see [Number of tracked
+runs](operations.md#number-of-tracked-runs)).
 
 ### Tokens and failed runs
 
@@ -551,6 +596,17 @@ instances](#wes-instances); before: `Authorization: Bearer None` for runs
 submitted without a token, which WES instances that check tokens rejected
 as an invalid token), and headers of one request to the remote WES no
 longer stick to later ones (e.g., a `Content-Type`).
+
+The HTTP status of the answer of the WES instance to `POST /runs` now
+decides whether it accepted the run (before: an answer of an error status
+with a `run_id` counted as success). Errors other than `400`, `401` and `403`
+get `500` "The remote WES service answered with an error." (before: "An
+unexpected error occurred.", or "Could not reach remote WES service." if the
+answer was no JSON), and successful answers without a usable run
+identifier get `500` "The remote WES service sent an invalid response." and
+set the run to `SYSTEM_ERROR` (before: the run stayed `UNKNOWN`). Runs that
+earlier versions left `UNKNOWN` without an identifier of the remote run
+(`wes_endpoint.run_id`) stay so.
 
 Runs whose document has no identifier of the remote run are set to
 `SYSTEM_ERROR` when the Celery worker fails to track them (before: they
