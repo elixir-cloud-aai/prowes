@@ -306,8 +306,13 @@ def test_track_run_unlisted_backend(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.usefixtures("run")
-def test_track_run_invalid_log(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Invalid fields of remote run logs are left out; tracking goes on."""
+def test_track_run_invalid_log(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Invalid fields of remote run logs are left out; tracking goes on.
+
+    They are logged without their values.
+    """
     _fake_remote(monkeypatch, [RunStatus(run_id=REMOTE_RUN_ID, state=State.COMPLETE)])
     monkeypatch.setattr(
         WesClient,
@@ -318,6 +323,8 @@ def test_track_run_invalid_log(monkeypatch: pytest.MonkeyPatch) -> None:
         },
     )
     assert _track() == TASK_ID
+    assert "Invalid field 'task_logs'" in caplog.text
+    assert "1700000000" not in caplog.text
     document = _stored()
     assert document["run_log"]["state"] == "COMPLETE"
     assert document["run_log"]["outputs"] == {"out": 1}

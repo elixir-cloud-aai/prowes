@@ -22,6 +22,10 @@ from pro_wes.utils.config import workflow_type_versions
 STORED_KEY = "stored"
 STORED_CONTEXT = {STORED_KEY: True}
 
+# Validation errors, which are logged, without the values, which may hold
+# workflow parameters, or credentials (cf. `custom.post_runs.url_credentials`)
+HIDE_INPUT = ConfigDict(hide_input_in_errors=True)
+
 
 def _without_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     """Make an object of decoded JSON, refusing duplicate keys.
@@ -131,9 +135,7 @@ class RunRequest(BaseModel):
     workflow_engine: str | None = None
     workflow_engine_version: str | None = None
 
-    # Validation errors, which are logged, without the values, which may hold
-    # credentials (cf. `custom.post_runs.url_credentials`)
-    model_config = ConfigDict(hide_input_in_errors=True)
+    model_config = HIDE_INPUT
 
     @field_validator("workflow_engine", "workflow_engine_version")
     @classmethod
@@ -458,7 +460,9 @@ class RunLog(BaseModel):
     task_logs_url: str | None = None
 
     # States as their values, also the default (stored as is)
-    model_config = ConfigDict(use_enum_values=True, validate_default=True)
+    model_config = ConfigDict(
+        use_enum_values=True, validate_default=True, hide_input_in_errors=True
+    )
 
 
 class WesEndpoint(BaseModel):
@@ -533,6 +537,8 @@ class DbDocument(BaseModel):
     user_id: str | None = None
     work_dir: str | None = None
     wes_endpoint: WesEndpoint | None = None
+
+    model_config = HIDE_INPUT
 
 
 class RunId(BaseModel):
