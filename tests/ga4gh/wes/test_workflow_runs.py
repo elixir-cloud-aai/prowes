@@ -1785,6 +1785,25 @@ def test_cancel_run_remote_no_json(
     assert _stored(mongodb)["run_log"]["state"] == "RUNNING"
 
 
+def test_cancel_run_unusable_remote_run_id(
+    foca_client: Client,
+    monkeypatch: pytest.MonkeyPatch,
+    mongodb: MongoClient[dict[str, Any]],
+) -> None:
+    """Runs stored with an unusable remote identifier have no remote run."""
+    _insert_running(mongodb)
+    mongodb[RUN_DB][RUN_COLLECTION].update_one(
+        {}, {"$set": {"wes_endpoint.run_id": ".."}}
+    )
+    requests = _answer(monkeypatch, 200, {"run_id": ".."})
+    response = foca_client.post(f"{BASE_PATH}/runs/RUNNIN/cancel")
+    assert response.status_code == 500
+    assert response.json()["detail"] == (
+        "No/few requirements provided for WES endpoint."
+    )
+    assert requests == []
+
+
 @pytest.mark.parametrize("status", [200, 202])
 def test_cancel_run_remote_accepted(
     foca_client: Client,

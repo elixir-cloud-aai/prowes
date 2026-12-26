@@ -457,6 +457,24 @@ def test_track_run_invalid_status(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.usefixtures("run")
+def test_track_run_unusable_remote_run_id() -> None:
+    """Runs stored with an unusable remote identifier fail with `SYSTEM_ERROR`.
+
+    E.g., by an earlier version; nothing is sent.
+    """
+    get_collection(RUN_DB, RUN_COLLECTION).update_one(
+        {"task_id": TASK_ID}, {"$set": {"wes_endpoint.run_id": ".."}}
+    )
+    task__track_run_progress.push_request(id=TASK_ID)
+    try:
+        with pytest.raises(EngineRequestNotSent):
+            task__track_run_progress.run(**{**TASK_KWARGS, "remote_run_id": ".."})
+    finally:
+        task__track_run_progress.pop_request()
+    assert _stored()["run_log"]["state"] == "SYSTEM_ERROR"
+
+
+@pytest.mark.usefixtures("run")
 def test_track_run_soft_time_limit(monkeypatch: pytest.MonkeyPatch) -> None:
     """Runs whose tracking takes too long fail with `SYSTEM_ERROR`."""
     _fake_remote(monkeypatch, [SoftTimeLimitExceeded()])
