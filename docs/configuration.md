@@ -69,10 +69,13 @@ one, or the first verified WES instance of a registry entry that comes
 first.
 Until FOCA's gateway plugins choose and order the WES instances
 ([#121](https://github.com/elixir-cloud-aai/prowes/issues/121)), later
-entries are used only if the ones before them yield none (e.g., a registry
-that lists none, or can't be read yet). proWES stores the WES instance with
-each run, and tracks and cancels the run there, also after the list
-changed.
+entries are used only if the ones before them yield none (for example, a
+registry that lists none, or can't be read yet), can't run the run in its WES
+version, or certainly didn't get the run (for example, as they refuse
+connections, but not after a timeout; see [Retries](#retries)). proWES stores
+the WES instance with each run, and tracks and cancels the run there, also
+after the order of the list changed, but not after the WES instance was
+removed from it: then proWES has no credentials for it (see below).
 
 Settings of a WES instance:
 
@@ -208,8 +211,10 @@ registry for the first run, then every `refresh_interval` seconds (default
 `max_stale` seconds (default 3600), and before the first good read and after
 `max_stale`, the entry yields no WES instance. Set `id` for registries at
 internal URLs (they also need `registry_allow_private_addresses`). The
-settings are those of FOCA's registry entries; `auth` must be `none`, as for
-WES instances.
+settings are those of FOCA's registry entries; `auth` is
+`client_credentials` (the default) or `none`, and applies to all WES
+instances of the registry (see [Credentials of WES
+instances](access-control.md#credentials-of-wes-instances)).
 
 ### WES versions
 

@@ -35,9 +35,9 @@ specifications in `pro_wes/api/`, the lock `uv.lock`, and the reformatting
 commits in `.git-blame-ignore-revs`); open a pull request to add or correct
 your entry. CI validates the file (`cffconvert --validate`, job `lint`).
 
-The file has no `version` and `date-released` yet: before each release, the
-release-prep pull request sets both to the release's version (`X.Y.Z`,
-without the `v` of the tag) and date. Once a release is archived on Zenodo,
+Before each release, the release-prep pull request sets `version` and
+`date-released` to the release's version (`X.Y.Z`, without the `v` of the
+tag) and date. Once a release is archived on Zenodo,
 a follow-up pull request adds the concept DOI (`doi` and `identifiers`), which
 always resolves to the latest version, and a DOI badge to the README.
 

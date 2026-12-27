@@ -4,8 +4,8 @@ version: 2
 # apply the entry's options (`labels`, `ignore`, ...) to security updates
 multi-ecosystem-groups:
   # The images of MongoDB, RabbitMQ and Flower, in one pull request for
-  # Docker Compose (`docker-compose.yaml`) and, once the chart is on FOCA's
-  # library chart (#38), the Helm chart (`deployment/values.yaml`)
+  # Docker Compose (`docker-compose.yaml`) and the Helm chart
+  # (`deployment/values.yaml`)
   service-images:
     labels: ["type: dependencies"]
     schedule:
@@ -82,9 +82,22 @@ updates:
         update-types:
           - version-update:semver-major
           - version-update:semver-minor
-  # The `helm` entry (images in `deployment/values.yaml`, in the
-  # `service-images` group) follows with the chart on FOCA's library chart
-  # (#38)
+  # Images in the chart's values (`deployment/values.yaml`; see the group)
+  - package-ecosystem: helm
+    directory: /deployment
+    patterns: ["*"]
+    labels: ["type: dependencies"]
+    multi-ecosystem-group: service-images
+    ignore:
+      # FOCA's library chart is bumped by hand, with `Chart.lock` and
+      # `charts.sha256`
+      - dependency-name: foca-common
+      # MongoDB stays on 7.0, as in the `docker-compose` entry; patches still
+      # come
+      - dependency-name: "*mongo"
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
   # Hook revisions in `.pre-commit-config.yaml`
   - package-ecosystem: pre-commit
     directory: /

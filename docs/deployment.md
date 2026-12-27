@@ -168,6 +168,9 @@ config:
         - my-portal-client-id
 ```
 
+Everyone who gets an accepted token can start runs, so read [Who can start
+runs](access-control.md#who-can-start-runs) before you choose the audiences.
+
 Authentication of clients needs no secrets; the app's pods must reach the
 issuers over HTTPS (their discovery documents and keys).
 
@@ -364,9 +367,19 @@ external broker, set `broker.enabled: false` and its URL in the Secret.
 
 ## Flower
 
-Flower (`flower.enabled`, off by default) shows the worker's tasks, with
-their arguments, including the tokens that clients sent with their runs, so
-it requires basic authentication: create a Secret with the key `basic-auth`
+Flower (`flower.enabled`, off by default) shows the worker's tasks with
+their arguments (the URLs of WES instances and the identifiers of runs there,
+of all users), and can stop tasks and workers, so it requires basic
+authentication. Tasks of this version hold no tokens, but tasks that earlier
+versions queued may hold the token of the caller (`jwt`), which Flower shows.
+The bundled RabbitMQ starts without them, as it has a new volume. If you keep
+an external broker that the earlier version used, purge its queue `celery`
+after you have stopped the earlier version and before you start this one's
+worker (`rabbitmqctl purge_queue celery`, in the virtual host of proWES): no
+run is lost, as the worker queues the tracking of runs that haven't ended
+again.
+
+To enable Flower, create a Secret with the key `basic-auth`
 (`<user>:<password>`) and set `flower.existingSecret`. Flower is not exposed
 outside the cluster (the legacy chart's Ingress for Flower is gone; for one of
 your own, admit its controller in `flower.networkPolicy.ingressFrom`); reach it with:
@@ -568,9 +581,11 @@ Releases of the legacy chart can't be upgraded in place: the names of their
 volumes changed, so an upgrade would delete them with the data (the chart
 refuses such upgrades if the release's resources carry Helm's annotation
 `meta.helm.sh/release-name`, which Helm 3.2 and later add; check releases
-installed with older Helm versions yourself). Uninstall the legacy release and install the chart
-anew; to keep the runs, export the database first with `mongodump` (e.g.,
-from the legacy MongoDB pod) and import it into the new release's MongoDB
+installed with older Helm versions yourself). [Stop the app and the
+workers](upgrading.md#stop-the-earlier-version-first), uninstall the legacy
+release and install the chart anew; to keep the runs, export the database
+before you uninstall, with `mongodump` (for example, from the legacy MongoDB
+pod), and import it into the new release's MongoDB
 with `mongorestore`, as the app user or root, into the database `runStore`.
 The workflow attachments of earlier runs (`/data`) are not needed once the
 runs have been forwarded. Uninstalling the legacy release also removes its

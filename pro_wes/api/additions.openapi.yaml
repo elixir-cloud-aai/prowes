@@ -10,7 +10,7 @@ info:
   description: |
     Gateway GA4GH Workflow Execution Service (WES) API implementation; forwards
     incoming run requests to known WES instances and harmonizes the experience
-    More information on [GitHub](https://github.com/elixir-cloud-aai/proWES).
+    More information on [GitHub](https://github.com/elixir-cloud-aai/prowes).
   # Version of the WES specification served (it replaces that of the
   # specification, as this file is merged over it)
   version: 1.1.0
@@ -18,8 +18,8 @@ info:
     name: "Apache 2.0"
     url: "http://www.apache.org/licenses/LICENSE-2.0"
   contact:
-    name: "ELIXIR Cloud & AAI"
-    email: "alexander.kanitz@alumni.ethz.ch"
+    name: "ELIXIR On-Cloud"
+    url: "https://elixir-on.cloud/"
 servers:
   - url: /ga4gh/wes/v1
 # All operations require an access token (bearer token, validated by FOCA:

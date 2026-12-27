@@ -47,8 +47,6 @@ HTTP API, see [API](api.md) and the Swagger UI of a deployment.
 
 ::: pro_wes.utils.tracking
 
-::: pro_wes.tasks.utils
-
 ## Database
 
 ::: pro_wes.utils.db

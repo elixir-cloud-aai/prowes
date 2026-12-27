@@ -1,13 +1,11 @@
-"""Tests of the database connector and of setting run states."""
+"""Tests of the database connector."""
 
 from traceback import format_exception
 from typing import Any
 
 import mongomock
-from pymongo.errors import PyMongoError
 import pytest
 
-from pro_wes.tasks.utils import set_run_state
 from pro_wes.utils.db import DbDocumentConnector
 
 TASK_ID = "task-1"
@@ -112,25 +110,3 @@ def test_update_run_state_clears_system_error(collection: Any, state: str) -> No
     document = collection.find_one({"task_id": TASK_ID})
     assert document["run_log"]["state"] == state
     assert document["system_error_by_prowes"] is False
-
-
-def test_set_run_state_database_error(
-    collection: Any, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    """Database errors when setting states are logged, not raised."""
-
-    def _fail(*_args: Any, **_kwargs: Any) -> None:
-        """Fail as the database.
-
-        Args:
-            *_args: Positional arguments; ignored.
-            **_kwargs: Keyword arguments; ignored.
-
-        Raises:
-            PyMongoError: Always.
-        """
-        raise PyMongoError("down")
-
-    monkeypatch.setattr(DbDocumentConnector, "update_run_state", _fail)
-    set_run_state(collection=collection, run_id="RUN001", task_id=TASK_ID)
-    assert "Could not update state" in caplog.text

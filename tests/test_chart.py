@@ -599,6 +599,15 @@ def test_legacy_values(args: tuple[str, str], message: str) -> None:
     assert "From the legacy chart" in error
 
 
+def test_service_images_as_in_compose() -> None:
+    """The chart runs the images of MongoDB, RabbitMQ and Flower of Compose."""
+    compose = yaml.safe_load((ROOT / "docker-compose.yaml").read_text())
+    values = yaml.safe_load((ROOT / "deployment/values.yaml").read_text())
+    services = {"mongodb": "mongodb", "broker": "rabbitmq", "flower": "flower"}
+    for name, service in services.items():
+        assert values[name]["image"] == compose["services"][service]["image"]
+
+
 def test_flower() -> None:
     """Flower connects to the broker, with basic authentication."""
     docs = _render(*FLOWER_ON)
@@ -612,8 +621,8 @@ def test_flower() -> None:
         "name": "flower",
         "key": "basic-auth",
     }
-    compose = yaml.safe_load((ROOT / "docker-compose.yaml").read_text())
-    assert container["image"] == compose["services"]["flower"]["image"]
+    values = yaml.safe_load((ROOT / "deployment/values.yaml").read_text())
+    assert container["image"] == values["flower"]["image"]
     assert ("Service", FLOWER) in docs
     assert ("NetworkPolicy", FLOWER) in docs
     assert ("NetworkPolicy", f"{BROKER}-from-flower") in docs
