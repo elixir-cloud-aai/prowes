@@ -866,6 +866,8 @@ made by hand instead:
   `uv lock` after changing `pyproject.toml`.
 - connexion 3, which needs a FOCA upgrade.
 - MongoDB minor and major versions (patches still come).
+- FOCA's library chart `foca-common`, in `deployment/Chart.yaml`, with
+  `Chart.lock` and `charts.sha256`.
 - WESkit of the integration test, built from the commit of a release and
   its base image's digest (see [WESkit](#weskit)).
 - Conquest of the integration test: the commit of its chart and the

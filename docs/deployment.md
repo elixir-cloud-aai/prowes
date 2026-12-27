@@ -168,6 +168,9 @@ config:
         - my-portal-client-id
 ```
 
+Everyone who gets an accepted token can start runs, so read [Who can start
+runs](access-control.md#who-can-start-runs) before you choose the audiences.
+
 Authentication of clients needs no secrets; the app's pods must reach the
 issuers over HTTPS (their discovery documents and keys).
 
@@ -569,9 +572,11 @@ Releases of the legacy chart can't be upgraded in place: the names of their
 volumes changed, so an upgrade would delete them with the data (the chart
 refuses such upgrades if the release's resources carry Helm's annotation
 `meta.helm.sh/release-name`, which Helm 3.2 and later add; check releases
-installed with older Helm versions yourself). Uninstall the legacy release and install the chart
-anew; to keep the runs, export the database first with `mongodump` (e.g.,
-from the legacy MongoDB pod) and import it into the new release's MongoDB
+installed with older Helm versions yourself). [Stop the app and the
+workers](upgrading.md#stop-the-earlier-version-first), uninstall the legacy
+release and install the chart anew; to keep the runs, export the database
+before you uninstall, with `mongodump` (for example, from the legacy MongoDB
+pod), and import it into the new release's MongoDB
 with `mongorestore`, as the app user or root, into the database `runStore`.
 The workflow attachments of earlier runs (`/data`) are not needed once the
 runs have been forwarded. Uninstalling the legacy release also removes its

@@ -14,16 +14,31 @@ There is no rolling upgrade to this version: stop the app and all Celery
 workers of the earlier version before you start this one. Otherwise, runs
 that the earlier version still accepts have no owner, and its workers replace
 run identifiers, don't know new run states, and don't mark the runs that they
-track, so that runs may be lost or tracked twice. With the legacy Helm chart,
-run
+track, so that runs may be lost or tracked twice.
 
-```bash
-kubectl scale deployment prowes celery-worker --replicas=0 -n <namespace>
-```
+1. Let active runs finish, or cancel them: runs stored before the upgrade
+   have no owner, so callers can't read or cancel them afterwards (see
+   [Authentication](#authentication-breaking)).
+2. Stop the app and the workers, but not the database. With the legacy Helm
+   chart (`prowes` and `celery-worker` are the defaults of its values
+   `prowes.appName` and `celeryWorker.appName`):
 
-and uninstall it once you have exported the database (see [From the legacy
-chart](deployment.md#from-the-legacy-chart)). With Docker Compose, run `docker
-compose down` before you update the files.
+    ```bash
+    kubectl scale deployment prowes celery-worker --replicas=0 -n <namespace>
+    ```
+
+    With Docker Compose, before you update the files:
+
+    ```bash
+    docker compose stop prowes prowes-worker
+    ```
+
+3. To keep the runs, export the database (see [MongoDB 4.4 or
+   later](#mongodb-44-or-later)) and check it for duplicates (see [Database
+   indexes](#database-indexes)).
+4. Remove the earlier version: uninstall the legacy chart (see [From the
+   legacy chart](deployment.md#from-the-legacy-chart)), or run `docker compose
+   down`, and only then update the files.
 
 ### Authentication (breaking)
 
@@ -32,7 +47,9 @@ authentication, `disable_auth: True`): set the trusted issuers and audiences
 of the deployment in `security.auth` (see [Access
 control](access-control.md#authentication)); without them, all requests but
 `GET /service-info` get `401 Unauthorized`. Clients must send their access
-tokens (`Authorization: Bearer <token>`).
+tokens (`Authorization: Bearer <token>`). Everyone who gets an accepted token
+can start runs (see [Who can start
+runs](access-control.md#who-can-start-runs)).
 
 Each new run belongs to the caller that created it, the subject of its
 token namespaced by its issuer, and only that caller lists, reads and
@@ -107,10 +124,8 @@ client is no longer passed on, also not for runs stored before the upgrade
 (with authentication off, as in earlier versions, there was none to pass
 on). Runs whose WES instance is not in the backend list get no requests:
 keep the entries of WES instances with runs that are still tracked.
-Workers of earlier versions have no credentials for WES instances: upgrade
-the workers together with the app (e.g., stop the old workers before new
-app instances take runs), so that runs forwarded to WES instances that
-require credentials are tracked by new workers.
+Workers of earlier versions have no credentials for WES instances, another
+reason to [stop them first](#stop-the-earlier-version-first).
 
 ### WES versions
 
@@ -250,8 +265,8 @@ Workflow attachments are written with their contents, under safe file names
 (before: runs with attachments failed with `500`); their contents are no
 longer stored in the database. A run whose attachments can't be written
 (e.g., a full volume) is stored with the state `SYSTEM_ERROR` and gets
-`500`. Upgrade the app and the Celery worker together: workers of earlier
-versions can't read the attachments of runs that this version stores.
+`500`. Workers of earlier versions can't read the attachments of runs that
+this version stores: [stop them first](#stop-the-earlier-version-first).
 
 Workflow attachments are forwarded to the WES instance with the run
 (before: they never reached it), under their names as sent, or under their

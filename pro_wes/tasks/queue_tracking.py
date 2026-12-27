@@ -60,8 +60,7 @@ def queue_tracking(
                 "remote_host": endpoint["host"],
                 "remote_base_path": endpoint["base_path"],
                 "remote_run_id": endpoint["run_id"],
-                # required by workers of earlier versions (e.g., in a rolling
-                # update); ignored, never a token
+                # ignored, never a token (the argument of earlier versions)
                 "jwt": None,
             },
             task_id=document["task_id"],

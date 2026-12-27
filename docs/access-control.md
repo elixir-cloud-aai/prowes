@@ -72,6 +72,11 @@ this outside local tests.
 Until access control is available:
 
 - Don't connect WES instances that only certain users or groups may use.
+  This includes those that a registry entry connects: it adds all matching
+  verified WES instances of the service registry, also ones registered
+  later, and proWES sends them its own credentials by default. List WES
+  instances one by one, or use only registries whose WES instances are all
+  open to these users.
 - If only certain users may use proWES, restrict at the identity provider
   who can log in to the clients whose tokens proWES accepts (for example,
   to the members of a group).
@@ -158,5 +163,6 @@ the status of and cancel a run (`GET /runs/{run_id}`, `GET
 others get `403 Forbidden`. Tokens without a subject claim are invalid
 (`401`); tokens whose subject can't own runs (an empty one, or a bare one
 containing `|`) get `403 Forbidden`. Runs stored without owner (e.g.,
-before authentication was switched on) can't be read by anyone. Roles, admins and sharing runs follow with access control
+before authentication was switched on) can't be read by anyone. Roles
+follow with access control
 ([#48](https://github.com/elixir-cloud-aai/prowes/issues/48)).

@@ -48,13 +48,13 @@ deployments on Kubernetes and for development, respectively.
     Execution Service. Still to come are FOCA's gateway plugins for routing
     and processing runs
     ([#121](https://github.com/elixir-cloud-aai/prowes/issues/121)), access
-    control with roles and shared runs
+    control with roles
     ([#48](https://github.com/elixir-cloud-aai/prowes/issues/48)), and token
     exchange
     ([#198](https://github.com/elixir-cloud-aai/prowes/issues/198)). Until
     then, each run goes to the first of the configured WES instances that
-    can run it unchanged (see [WES
-    instances](configuration.md#wes-instances)), and everyone with an
+    can run it unchanged, or to the next one if that can't be reached (see
+    [WES instances](configuration.md#wes-instances)), and everyone with an
     accepted token can start runs (see [Who can start
     runs](access-control.md#who-can-start-runs)).
 

@@ -61,9 +61,7 @@ def task__track_run_progress(
     :py:func:`foca.get_collection`). Run logs of the remote service are
     converted from the WES version that the run was forwarded in, as stored
     with the run (`wes_endpoint.wes_version`; the oldest supported version
-    for runs stored without one, e.g., by earlier versions), so that the
-    task's arguments are the same as before, and workers of earlier versions
-    can track runs of later ones (e.g., in a rolling update).
+    for runs stored without one, e.g., by earlier versions).
 
     The task holds the run while it tracks it (cf.
     :py:mod:`pro_wes.utils.tracking`), and does nothing if another task
