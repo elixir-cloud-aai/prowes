@@ -16,10 +16,45 @@ that the earlier version still accepts have no owner, and its workers replace
 run identifiers, don't know new run states, and don't mark the runs that they
 track, so that runs may be lost or tracked twice.
 
-1. Let active runs finish, or cancel them: runs stored before the upgrade
-   have no owner, so callers can't read or cancel them afterwards (see
-   [Authentication](#authentication-breaking)).
-2. Stop the app and the workers, but not the database. With the legacy Helm
+1. Block new runs, but keep the app and the workers running: delete the
+   Ingress or Route of the legacy Helm chart (`prowes`), or close the reverse
+   proxy or the published port (8090 with Docker Compose) to clients. Clients
+   in the same cluster or network may still reach the app: stop them, too.
+2. Wait until all runs have ended in the database: runs stored before the
+   upgrade have no owner, so callers can't read or cancel them afterwards
+   (see [Authentication](#authentication-breaking)). List those that haven't
+   in `mongosh` (`mongo` for MongoDB 3.2 of the earlier Docker Compose file),
+   connected to the database of proWES (default: `runStore`):
+
+    ```javascript
+    db.runs.find(
+      {
+        "run_log.state": {
+          $nin: ["COMPLETE", "EXECUTOR_ERROR", "SYSTEM_ERROR", "CANCELED"],
+        },
+      },
+      { _id: 0, "run_log.run_id": 1, "run_log.state": 1, wes_endpoint: 1 },
+    )
+    ```
+
+    Cancel runs that take too long, in proWES (`POST
+    /ga4gh/wes/v1/runs/<run_log.run_id>/cancel`, for example through `kubectl
+    port-forward svc/prowes 8080:8080`; with the owner's token, if your
+    deployment checks tokens) or at their WES instance (`wes_endpoint`). Then
+    wait until the query no longer lists them, as the workers store the final
+    state only when they next ask the WES instance.
+
+    Don't wait for these, which stay listed:
+
+    - runs without `wes_endpoint.run_id`: no WES instance accepted them;
+    - runs that ended at their WES instance minutes ago: no worker tracks them
+      any longer. The workers of this version do (see [Run
+      tracking](#run-tracking)).
+
+    Once no others are listed, wait another minute, as the workers store the
+    run logs last.
+
+3. Stop the app and the workers, but not the database. With the legacy Helm
    chart (`prowes` and `celery-worker` are the defaults of its values
    `prowes.appName` and `celeryWorker.appName`):
 
@@ -33,10 +68,10 @@ track, so that runs may be lost or tracked twice.
     docker compose stop prowes prowes-worker
     ```
 
-3. To keep the runs, export the database (see [MongoDB 4.4 or
+4. To keep the runs, export the database (see [MongoDB 4.4 or
    later](#mongodb-44-or-later)) and check it for duplicates (see [Database
    indexes](#database-indexes)).
-4. Remove the earlier version: uninstall the legacy chart (see [From the
+5. Remove the earlier version: uninstall the legacy chart (see [From the
    legacy chart](deployment.md#from-the-legacy-chart)), or run `docker compose
    down`, and only then update the files.
 

@@ -71,11 +71,11 @@ Until FOCA's gateway plugins choose and order the WES instances
 ([#121](https://github.com/elixir-cloud-aai/prowes/issues/121)), later
 entries are used only if the ones before them yield none (for example, a
 registry that lists none, or can't be read yet), can't run the run in its WES
-version, or didn't get the run (for example, as they refuse connections; see
-[Retries](#retries)). proWES stores the WES instance with
-each run, and tracks and cancels the run there, also after the order of the
-list changed, but not after the WES instance was removed from it: then
-proWES has no credentials for it (see below).
+version, or certainly didn't get the run (for example, as they refuse
+connections, but not after a timeout; see [Retries](#retries)). proWES stores
+the WES instance with each run, and tracks and cancels the run there, also
+after the order of the list changed, but not after the WES instance was
+removed from it: then proWES has no credentials for it (see below).
 
 Settings of a WES instance:
 

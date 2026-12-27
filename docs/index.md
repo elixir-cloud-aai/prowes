@@ -53,7 +53,8 @@ deployments on Kubernetes and for development, respectively.
     exchange
     ([#198](https://github.com/elixir-cloud-aai/prowes/issues/198)). Until
     then, each run goes to the first of the configured WES instances that
-    can run it unchanged, or to the next one if that can't be reached (see
+    can run it unchanged, or to the next one, but only if the first
+    certainly didn't get the run (for example, as it refuses connections; see
     [WES instances](configuration.md#wes-instances)), and everyone with an
     accepted token can start runs (see [Who can start
     runs](access-control.md#who-can-start-runs)).
