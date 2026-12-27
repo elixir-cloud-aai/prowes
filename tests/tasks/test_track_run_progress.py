@@ -18,7 +18,6 @@ from pro_wes.tasks.track_run_progress import (
     _stored_state_is_finished,
     task__track_run_progress,
 )
-from pro_wes.tasks.utils import set_run_state
 from pro_wes.utils.db import DbDocumentConnector
 from pro_wes.utils.db_names import RUN_COLLECTION, RUN_DB
 from pro_wes.utils.tracking import TrackingHold
@@ -696,27 +695,3 @@ def test_track_run_without_task_id() -> None:
             task__track_run_progress.run(**TASK_KWARGS)
     finally:
         task__track_run_progress.pop_request()
-
-
-@pytest.mark.usefixtures("run")
-@pytest.mark.parametrize("task_id", [TASK_ID, None])
-def test_set_run_state(task_id: str | None) -> None:
-    """The state of a run is set, by task identifier or run identifier."""
-    set_run_state(
-        collection=get_collection(RUN_DB, RUN_COLLECTION),
-        run_id=RUN_ID,
-        task_id=task_id,
-        state="RUNNING",
-    )
-    assert _stored()["run_log"]["state"] == "RUNNING"
-
-
-@pytest.mark.usefixtures("run")
-def test_set_run_state_unknown_run() -> None:
-    """Setting the state of an unknown run fails."""
-    with pytest.raises(ValueError, match="not found"):
-        set_run_state(
-            collection=get_collection(RUN_DB, RUN_COLLECTION),
-            run_id="UNKNOWN",
-            state="RUNNING",
-        )

@@ -17,8 +17,8 @@ x-prowes: &prowes
     args:
       SETUPTOOLS_SCM_PRETEND_VERSION: ${SETUPTOOLS_SCM_PRETEND_VERSION:-}
   restart: unless-stopped
-  # Storage of the runs (`custom.post_runs.storage_path`), shared by the app
-  # and the worker
+  # Storage of the runs (`custom.post_runs.storage_path`), used by the app
+  # only (the worker gets it with the shared settings)
   volumes:
     - prowes-data:/data
   depends_on:
@@ -133,7 +133,7 @@ services:
 
 # Config of RabbitMQ, as proTES's: Celery declares transient non-exclusive
 # queues (e.g., for the rpc:// result backend and remote control), which
-# RabbitMQ 4.3 denies by default
+# RabbitMQ 4.3 and later deny by default
 configs:
   rabbitmq-foca:
     content: |

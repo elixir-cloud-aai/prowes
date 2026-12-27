@@ -40,7 +40,8 @@ custom:
         auth: none
 ```
 
-and mount it into the app with a `docker-compose.override.yaml`:
+and mount it into the app and the Celery worker with a
+`docker-compose.override.yaml`:
 
 ```yaml
 services:
@@ -49,11 +50,17 @@ services:
       FOCA_CONFIG_OVERLAY: /overlay/wes.yaml
     volumes:
       - ./wes.yaml:/overlay/wes.yaml:ro
+  prowes-worker:
+    environment:
+      FOCA_CONFIG_OVERLAY: /overlay/wes.yaml
+    volumes:
+      - ./wes.yaml:/overlay/wes.yaml:ro
 ```
 
 Docker Compose reads `docker-compose.override.yaml` automatically (unless
-files are given with `-f`). The Celery worker needs no overlay: it tracks
-each run at the WES instance stored with it.
+files are given with `-f`). The Celery worker needs the same overlay: it
+sends requests only to WES instances in its own list, so without the
+overlay, runs end in `SYSTEM_ERROR` after some minutes.
 
 Requests other than `GET /service-info` need an access token of a trusted
 identity provider (see [Access control](access-control.md)): add its issuer
