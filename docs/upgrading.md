@@ -424,9 +424,9 @@ warnings). Gunicorn now runs one worker with 4 threads by default
 The image is built on FOCA's image and runs as the non-root user `1000`
 (group `0`; before: root); the app is installed from a wheel into
 `site-packages` (before: editable, from `/app/pro_wes`, whose `api` directory
-was world-writable). Only `/data` is writable: volumes mounted there must be
-writable for the user (the Helm chart sets `fsGroup: 1000` on Kubernetes;
-OpenShift assigns user and group itself; see [Storage of the
+was world-writable). Only `/data` and `/tmp` (temporary files) are writable:
+volumes mounted at `/data` must be writable for the user (the Helm chart sets
+`fsGroup: 1000` on Kubernetes; OpenShift assigns user and group itself; see [Storage of the
 runs](deployment.md#storage-of-the-runs)). Runs stored before by root may not
 be writable for the user.
 
